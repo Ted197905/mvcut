@@ -178,9 +178,13 @@ def run(handle: str, cookies: str, timeout: int) -> dict:
             posts = [a for a in articles(page) if a["handle"].lower() == me]
             note_posts(posts)
             prof = {"exists": True, "suspended": False, "protected": False, "has_tweets": bool(posts)}
-            if re.search(r"This account doesn.t exist|계정이 존재하지 않", text):
+            # the page text includes the posts themselves (a quoted post about "계정 정지" read as a suspension,
+            # 2026-12-01): these notices only count on a profile that shows none of the account's posts
+            if posts:
+                pass
+            elif re.search(r"This account doesn.t exist|계정이 존재하지 않", text):
                 prof["exists"] = False
-            elif re.search(r"Account suspended|계정이 정지|계정 정지", text):
+            elif re.search(r"Account suspended|계정이 (?:일시 ?)?정지|계정 정지", text):
                 prof["suspended"] = True
             elif re.search(r"These posts are protected|게시물은 비공개|비공개 게시물", text):
                 prof["protected"] = True
