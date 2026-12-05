@@ -400,7 +400,7 @@ class EditParams
 
         if (! empty($p['clips'])) {
             $others = count(array_unique(array_filter(array_column($p['clips'], 'm'), static fn ($m) => (int) $m !== (int) $src['id'])));
-            $total  = array_sum(array_map(static fn ($c) => $c['e'] - $c['s'], $p['clips']));
+            $total  = array_sum(array_map(static fn ($c) => $c['e'] - $c['s'] - ($c['tr']['d'] ?? 0), $p['clips']));   // transitions overlap
             $one    = count($p['clips']) === 1 && ! $others && $p['clips'][0]['s'] <= 0.05 && abs($p['clips'][0]['e'] - (float) $src['duration']) <= 0.05;
             if (! $one) $lines[] = '클립: ' . count($p['clips']) . '개' . ($others ? ' (다른 영상 ' . $others . '개 포함)' : '') . ' · 합계 ' . $fmtTime($total);
             $trs = array_values(array_filter(array_map(static fn ($c) => $c['tr']['t'] ?? null, $p['clips'])));
