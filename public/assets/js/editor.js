@@ -1106,7 +1106,12 @@
       });
     });
     $('btnLayerAdd').disabled = state.subtitles.length >= MAX_LAYERS;
+    // the timeline panel grows a lane per layer (up to 40% of the screen; past that it scrolls), and the preview
+    // above gives up the room
+    const add = Math.min((state.subtitles.length - 1) * 32, Math.max(0, innerHeight * 0.4 - 296)) + 'px';
+    if (edRoot.style.getPropertyValue('--tl-add') !== add) { edRoot.style.setProperty('--tl-add', add); requestAnimationFrame(layoutStage); }
   }
+  const edRoot = document.querySelector('.ed');
   function removeCue(li, ci) {
     const sub = state.subtitles[li]; if (!sub || !sub.cues[ci]) return;
     commit(); sub.cues.splice(ci, 1); state.subCue = -1; renderSubs(); renderCueTrack(true);
