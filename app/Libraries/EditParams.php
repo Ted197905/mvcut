@@ -21,8 +21,11 @@ namespace App\Libraries;
  *   "facetrack": {"x","y","at","aspect":"9:16|4:5|1:1|16:9|src","zoom":1.0..3.0,
  *                 "smooth":0..100,"edge":"blur|black","anchor":"center|upper"} | null
  *             keeps the face clicked at (x, y, at) in the middle of a moving window
+ *   "clips":  [{"m","s","e","tr":{"t":TRANSITION,"d":sec}}]   tr = transition from the clip before (overlap)
  *   "subtitles": [{"template","font","size","color","anchor","x","y",
- *                  "cues":[{"start","end","text"}]}]   up to 2 layers, times in source seconds
+ *                  "cues":[{"start","end","text"} | {"kind":"fx","fx":EFFECT,"start","end"}]}]
+ *             up to 5 layers (text and effects share them; a higher layer is drawn over a lower one),
+ *             times on the sequence clock
  *   "keepAudio": true
  *   "output": {"format":"mp4|webm|gif", "audio":"auto|aac|mp3|opus|none",
  *              "height": 0|1080|720|480, "quality":"high|medium"}
@@ -36,6 +39,24 @@ class EditParams
         'heavy', 'blackbox', 'grayline', 'glow', 'softglow',
         'yellowline', 'invert', 'softbox', 'drop', 'neon',
     ];
+
+    /** Clip transitions (ffmpeg xfade names); see JobRunner::buildEditCommand(). */
+    public const TRANSITIONS = [
+        'fade' => '디졸브', 'fadeblack' => '블랙', 'fadewhite' => '화이트 플래시',
+        'slideleft' => '왼쪽 밀기', 'slideright' => '오른쪽 밀기', 'slideup' => '위로 밀기', 'slidedown' => '아래로 밀기',
+        'wipeleft' => '왼쪽 닦기', 'wiperight' => '오른쪽 닦기', 'circleopen' => '원형 열기', 'circleclose' => '원형 닫기',
+        'zoomin' => '줌 인', 'hblur' => '블러', 'pixelize' => '픽셀',
+    ];
+
+    /** Effects a layer item can apply to the picture under it; see JobRunner::effectFilter(). */
+    public const EFFECTS = [
+        'shake' => '흔들림', 'zoomin' => '줌 인', 'zoomout' => '줌 아웃', 'pulse' => '비트 줌',
+        'flash' => '화이트 플래시', 'blackin' => '블랙 인', 'blackout' => '블랙 아웃',
+        'bw' => '흑백', 'sepia' => '빈티지', 'invert' => '반전', 'blur' => '블러',
+        'glitch' => '글리치', 'vhs' => 'VHS', 'vignette' => '비네팅',
+    ];
+
+    public const MAX_LAYERS = 5;
 
     /** Anchors shared by the watermark and the subtitles. */
     private const ANCHORS = ['nw', 'n', 'ne', 'w', 'c', 'e', 'sw', 's', 'se'];
@@ -116,11 +137,31 @@ class EditParams
                 $md = (float) $row['duration'];
                 $s  = max(0.0, min($md, (float) ($c['s'] ?? 0)));
                 $e  = max(0.0, min($md, (float) ($c['e'] ?? 0)));
-                if ($e - $s >= 0.04) $clips[] = ['m' => $mid, 's' => round($s, 3), 'e' => round($e, 3)];
+                if ($e - $s < 0.04) continue;
+                $clip = ['m' => $mid, 's' => round($s, 3), 'e' => round($e, 3)];
+                $tr = $c['tr'] ?? null;
+                if (is_array($tr) && isset(self::TRANSITIONS[$tr['t'] ?? ''])) {
+                    $clip['tr'] = ['t' => $tr['t'], 'd' => (float) ($tr['d'] ?? 0.5)];
+                }
+                $clips[] = $clip;
             }
             if ($clips === []) throw new \InvalidArgumentException('남길 구간이 없습니다.');
             if (count($clips) > 300) throw new \InvalidArgumentException('클립이 너무 많습니다 (300개까지).');
-            $dur = round(array_sum(array_map(static fn ($c) => $c['e'] - $c['s'], $clips)), 3);
+            // a transition overlaps the two clips by d: at most half of either, never on the first clip
+            // (the editor's reflow() uses the same rule, so both clocks agree)
+            $dur = 0.0;
+            foreach ($clips as $i => &$c) {
+                $len = $c['e'] - $c['s'];
+                if (isset($c['tr'])) {
+                    $prev = $i > 0 ? $clips[$i - 1]['e'] - $clips[$i - 1]['s'] : 0.0;
+                    $d = round(min(max(0.1, min(2.0, $c['tr']['d'])), 0.5 * min($len, $prev)), 3);
+                    if ($i === 0 || $d < 0.05) unset($c['tr']);
+                    else { $c['tr']['d'] = $d; $dur -= $d; }
+                }
+                $dur += $len;
+            }
+            unset($c);
+            $dur = round($dur, 3);
             $in['keep'] = [[0, $dur]];
         }
 
@@ -230,12 +271,20 @@ class EditParams
         $eh = round(max(1.0, min(2.0, (float) ($in['expand']['h'] ?? 1))), 2);
         $expand = ['w' => $ew, 'h' => $eh];
 
-        // subtitles: at most two layers, each a styled list of timed cues
+        // layers: at most five, each a list of timed items - styled text, or an effect on the picture under it
         $subs = [];
-        foreach (array_slice((array) ($in['subtitles'] ?? []), 0, 2) as $layer) {
+        foreach (array_slice((array) ($in['subtitles'] ?? []), 0, self::MAX_LAYERS) as $layer) {
             if (! is_array($layer)) continue;
             $cues = [];
             foreach (array_slice((array) ($layer['cues'] ?? []), 0, 200) as $c) {
+                if (($c['kind'] ?? '') === 'fx') {
+                    $fx = (string) ($c['fx'] ?? '');
+                    if (! isset(self::EFFECTS[$fx])) continue;
+                    $cs = max(0.0, min($dur, (float) ($c['start'] ?? 0)));
+                    $ce = max(0.0, min($dur, (float) ($c['end'] ?? 0)));
+                    if ($ce - $cs >= 0.05) $cues[] = ['kind' => 'fx', 'fx' => $fx, 'start' => round($cs, 3), 'end' => round($ce, 3)];
+                    continue;
+                }
                 $text = trim(preg_replace('/[\r\t]+/u', ' ', (string) ($c['text'] ?? '')));
                 if ($text === '') continue;
                 $cs = max(0.0, min($dur, (float) ($c['start'] ?? 0)));
@@ -354,6 +403,8 @@ class EditParams
             $total  = array_sum(array_map(static fn ($c) => $c['e'] - $c['s'], $p['clips']));
             $one    = count($p['clips']) === 1 && ! $others && $p['clips'][0]['s'] <= 0.05 && abs($p['clips'][0]['e'] - (float) $src['duration']) <= 0.05;
             if (! $one) $lines[] = '클립: ' . count($p['clips']) . '개' . ($others ? ' (다른 영상 ' . $others . '개 포함)' : '') . ' · 합계 ' . $fmtTime($total);
+            $trs = array_values(array_filter(array_map(static fn ($c) => $c['tr']['t'] ?? null, $p['clips'])));
+            if ($trs) $lines[] = '전환 효과: ' . count($trs) . '곳 · ' . implode(', ', array_unique(array_map(static fn ($t) => self::TRANSITIONS[$t], $trs)));
             $p['keep'] = [[0, (float) $src['duration']]];   // nothing more to say about ranges
         }
         $n = count($p['keep']);
@@ -416,9 +467,14 @@ class EditParams
                 default => '외곽선',
             };
             $own = count(array_filter($sub['cues'], static fn ($c) => ! empty($c['style'])));
-            $lines[] = '자막 ' . ($i + 1) . ': ' . count($sub['cues']) . '개 · ' . $tpl . ' · '
+            $fx = array_values(array_filter($sub['cues'], static fn ($c) => ($c['kind'] ?? '') === 'fx'));
+            $texts = count($sub['cues']) - count($fx);
+            $parts = [];
+            if ($texts) $parts[] = '텍스트 ' . $texts . '개 · ' . $tpl . ' · '
                      . \App\Libraries\Fonts::label($sub['font']) . ' ' . $sub['size'] . 'px · ' . $sub['color']
                      . ($own ? ' · 개별 스타일 ' . $own . '개' : '');
+            if ($fx) $parts[] = '효과 ' . implode(', ', array_unique(array_map(static fn ($c) => self::EFFECTS[$c['fx']], $fx)));
+            $lines[] = '레이어 ' . ($i + 1) . ': ' . implode(' · ', $parts);
         }
 
         if ($p['speed'] != 1.0) {

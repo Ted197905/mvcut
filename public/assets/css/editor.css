@@ -299,3 +299,22 @@
 @media (max-width: 900px) { .seg .trim { width: 18px; } }
 
 .tb.still { width: auto; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+
+/* layers (text + effects), transitions - 2026-12 */
+.ed-overlay { z-index: 4; }
+.fx-veil { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.layer-tabs button.add { min-width: 34px; font-weight: 600; }
+.fx-pick button, .tr-pick button { padding: 5px 9px; }
+.cueitem .fxtag { font-size: 10px; font-weight: 600; color: #ffd60a; margin-right: 2px; }
+.cue.fx { background: rgba(255,159,10,.32); border-color: rgba(255,159,10,.6); }
+.cue.fx.selected { background: rgba(255,159,10,.62); border-color: #fff; }
+.subtrack.current { background: #17171c; box-shadow: inset 3px 0 0 var(--e-accent); }
+.layer-add { position: sticky; left: 0; height: 26px; display: flex; align-items: center; padding: 2px 6px; border-top: 1px solid var(--e-line); background: #101013; z-index: 4; }
+.layer-add .tb { width: auto; height: 22px; padding: 0 10px; font-size: 11px; }
+.trmark { position: absolute; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; padding: 0; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.55); background: rgba(20,20,24,.85); color: #fff; font-size: 12px; line-height: 18px;
+  text-align: center; cursor: pointer; z-index: 5; opacity: .75; touch-action: none; }
+.trmark:hover, .trmark.sel { opacity: 1; border-color: var(--e-accent); }
+.trmark.on { background: var(--e-accent); border-color: #fff; opacity: 1; font-size: 10px; }
+#trSec.pulse { box-shadow: 0 0 0 2px var(--e-accent); border-radius: 8px; transition: box-shadow .3s; }
+@media (max-width: 900px) { .trmark { width: 26px; height: 26px; margin: -13px 0 0 -13px; line-height: 24px; } }

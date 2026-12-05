@@ -1050,10 +1050,13 @@ class JobRunner
             $hasAudio = $bgm === null && $anyAudio && $aFmt !== 'none' && $fmt !== 'gif';
             $W = (int) $srcMeta['width']; $H = (int) $srcMeta['height'];
             $fps = min(60, (float) ($srcMeta['fps'] ?: 30));
+            $withTr = (bool) array_filter($p['clips'], static fn ($c) => ! empty($c['tr']));
             foreach ($p['clips'] as $i => $c) {
                 if (! isset($idx[(int) $c['m']])) throw new \RuntimeException('끼워 넣은 영상을 찾을 수 없습니다 (#' . $c['m'] . ')');
                 $k = $idx[(int) $c['m']];
                 $fit = $mixed ? sprintf(',scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=%.3f,format=yuv420p', $W, $H, $W, $H, $fps) : '';
+                // xfade wants both sides at one rate, format and time base
+                if ($withTr) $fit .= ($mixed ? '' : sprintf(',setsar=1,fps=%.3f,format=yuv420p', $fps)) . ',settb=AVTB';
                 $f[] = sprintf('[%d:v]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS%s[v%d]', $k, $c['s'], $c['e'], $fit, $i);
                 $vin[] = "[v{$i}]";
                 if ($hasAudio) {
@@ -1075,7 +1078,31 @@ class JobRunner
             }
         }
         }
-        if ($hasAudio) {
+        if (! empty($withTr)) {
+            // clips joined two at a time: a transition overlaps them (xfade / acrossfade), a plain cut concatenates
+            $accV = $vin[0]; $accA = $hasAudio ? $ain[0] : null;
+            $len = $p['clips'][0]['e'] - $p['clips'][0]['s'];
+            for ($i = 1; $i < $n; $i++) {
+                $c = $p['clips'][$i]; $cl = $c['e'] - $c['s'];
+                $last = $i === $n - 1;
+                $ov = $last ? '[vc]' : "[xv{$i}]"; $oa = $last ? '[ac]' : "[xa{$i}]";
+                if (! empty($c['tr'])) {
+                    $d = (float) $c['tr']['d'];
+                    $f[] = sprintf('%s%sxfade=transition=%s:duration=%.3f:offset=%.3f%s', $accV, $vin[$i], $c['tr']['t'], $d, max(0, $len - $d), $ov);
+                    if ($hasAudio) $f[] = sprintf('%s%sacrossfade=d=%.3f%s', $accA, $ain[$i], $d, $oa);
+                    $len += $cl - $d;
+                } else {
+                    $f[] = $accV . $vin[$i] . 'concat=n=2:v=1:a=0' . $ov;
+                    if ($hasAudio) $f[] = $accA . $ain[$i] . 'concat=n=2:v=0:a=1' . $oa;
+                    $len += $cl;
+                }
+                $accV = $ov; $accA = $oa;
+            }
+            if ($n === 1) {
+                $f[] = $vin[0] . 'null[vc]';
+                if ($hasAudio) $f[] = $ain[0] . 'anull[ac]';
+            }
+        } elseif ($hasAudio) {
             $pairs = '';
             for ($i = 0; $i < $n; $i++) $pairs .= $vin[$i] . $ain[$i];
             $f[] = $pairs . "concat=n={$n}:v=1:a=1[vc][ac]";
@@ -1128,17 +1155,23 @@ class JobRunner
             }
             $label = "vm{$mi}"; $mi++;
         }
-        // watermark: drawn after masks, before speed/scale so the position stays in source pixels
-        if (! empty($p['watermark'])) {
-            $f[] = '[' . $label . ']' . $this->drawtext($p['watermark'], $p['crop'], dirname($out)) . '[vw]';
-            $label = 'vw';
-        }
-        // subtitles sit in the same place in the chain; their times follow the kept segments,
-        // because by this point the cut pieces are already concatenated
+        // layers, lowest first: text is drawn, an effect changes everything under it (video, lower layers) for its time.
+        // Times follow the kept segments, because by this point the cut pieces are already concatenated
+        [$frameW, $frameH] = self::frameSize($p, $srcMeta);
+        $fw = (int) ($p['crop']['w'] ?? $frameW); $fh = (int) ($p['crop']['h'] ?? $frameH);
         $si = 0;
         foreach ($p['subtitles'] ?? [] as $li => $sub) {
             foreach ($sub['cues'] as $ci => $cue) {
                 $span = [$this->timelinePos($p, $cue['start']), $this->timelinePos($p, $cue['end'])];
+                if (($cue['kind'] ?? '') === 'fx') {
+                    $fx = self::effectFilter($cue['fx'], $span[0], $span[1], $fw, $fh);
+                    if ($fx === null) continue;
+                    $f[] = "[{$label}]split[fa{$si}][fb{$si}]";
+                    $f[] = "[fb{$si}]{$fx}[fc{$si}]";
+                    $f[] = sprintf("[fa%d][fc%d]overlay=0:0:enable='between(t,%.3f,%.3f)'[vs%d]", $si, $si, $span[0], $span[1], $si);
+                    $label = 'vs' . $si; $si++;
+                    continue;
+                }
                 // a design can need two passes: the halo first, the text over it
                 foreach ($this->subtitleStyle($sub, $cue) as $pass) {
                     $draw = $this->drawtext($pass, $p['crop'], dirname($out),
@@ -1148,6 +1181,11 @@ class JobRunner
                     $label = 'vs' . $si; $si++;
                 }
             }
+        }
+        // watermark: drawn over the layers, before speed/scale so the position stays in source pixels
+        if (! empty($p['watermark'])) {
+            $f[] = '[' . $label . ']' . $this->drawtext($p['watermark'], $p['crop'], dirname($out)) . '[vw]';
+            $label = 'vw';
         }
         $post = [];
         // clean up compression noise first, then sharpen: the other order amplifies the noise
@@ -1222,6 +1260,35 @@ class JobRunner
         }
         $args[] = $out;
         return $args;
+    }
+
+    /**
+     * The filter chain of a layer effect, run on a copy of the picture that is laid over it between $s and $e.
+     * Every chain keeps the frame size ($W x $H), so the copy fits exactly; t is the output clock.
+     */
+    private static function effectFilter(string $fx, float $s, float $e, int $W, int $H): ?string
+    {
+        $d = max(0.05, $e - $s);
+        $u = sprintf('min(1,max(0,(t-%.3f)/%.3f))', $s, $d);   // 0 -> 1 across the item
+        $zoom = static fn (string $z): string => sprintf("scale=w='trunc(iw*(%s)/2)*2':h='trunc(ih*(%s)/2)*2':eval=frame,crop=%d:%d", $z, $z, $W, $H);
+        $chain = match ($fx) {
+            'shake'    => sprintf("scale=trunc(iw*1.08/2)*2:trunc(ih*1.08/2)*2,crop=%d:%d:x='(iw-ow)/2*(1+sin(t*41))':y='(ih-oh)/2*(1+cos(t*37))'", $W, $H),
+            'zoomin'   => $zoom("1+0.3*{$u}"),
+            'zoomout'  => $zoom("1.3-0.3*{$u}"),
+            'pulse'    => $zoom(sprintf('1+0.12*abs(sin(PI*2*(t-%.3f)))', $s)),
+            'flash'    => sprintf("eq=brightness='0.9*max(0,1-(t-%.3f)/%.3f)':eval=frame", $s, min($d, 0.6)),
+            'blackin'  => "eq=brightness='-1+{$u}':eval=frame",
+            'blackout' => "eq=brightness='-{$u}':eval=frame",
+            'bw'       => 'hue=s=0',
+            'sepia'    => 'colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131',
+            'invert'   => 'negate',
+            'blur'     => 'boxblur=12:2',
+            'glitch'   => 'rgbashift=rh=-12:bh=12:gv=3,noise=alls=18:allf=t',
+            'vhs'      => 'eq=saturation=1.5:contrast=1.08,noise=alls=26:allf=t+u,rgbashift=rh=5:bh=-5,vignette=PI/5',
+            'vignette' => 'vignette=PI/4',
+            default    => null,
+        };
+        return $chain === null ? null : $chain . ',format=yuv420p';
     }
 
     /** ffmpeg arguments for the chosen audio codec; 'auto' takes the container's default. */

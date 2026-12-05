@@ -47,6 +47,7 @@ $icons = [
     <div class="ed-preview" id="previewWrap">
       <div class="ed-stage" id="stage">
         <video id="video" src="<?= site_url('media/' . $item['id'] . '/proxy') ?>" preload="auto" playsinline <?= $item['has_thumb'] ? 'poster="' . site_url('media/' . $item['id'] . '/thumb') . '"' : '' ?>></video>
+        <div class="fx-veil" id="fxVeil" hidden></div>
         <div class="ed-overlay" id="overlay">
           <div class="rect crop" id="cropRect" hidden>
             <div class="rect-label">CROP</div>
@@ -56,8 +57,7 @@ $icons = [
           <div class="rect facewin" id="faceWin" hidden><div class="rect-label">FACE</div></div>
           <div class="facedot" id="faceDot" hidden></div>
           <div class="wm" id="wmPreview" hidden><span id="wmPreviewText"></span></div>
-          <div class="wm sub" id="subPreview0" hidden><span></span></div>
-          <div class="wm sub" id="subPreview1" hidden><span></span></div>
+          <div id="subPreviews"></div>
         </div>
       </div>
     </div>
@@ -66,7 +66,7 @@ $icons = [
       <div class="tabs" id="tabs">
         <button class="tab active" data-tab="segments">구간</button>
         <button class="tab" data-tab="screen">화면</button>
-        <button class="tab" data-tab="subtitle">자막</button>
+        <button class="tab" data-tab="subtitle">텍스트·효과</button>
         <button class="tab" data-tab="watermark">워터마크</button>
         <button class="tab" data-tab="output">출력</button>
         <button class="sheet-btn" id="sheetBtn" type="button" aria-label="메뉴 접기" title="메뉴 접기/펼치기"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -98,6 +98,25 @@ $icons = [
             <button class="btn sm secondary" id="btnSplit">재생 위치에서 자르기</button>
             <button class="btn sm secondary" id="btnToggleSeg">아래로 내리기</button>
           </div>
+        </div>
+        <div class="sec" id="trSec">
+          <div class="sec-title">전환 효과 <span class="hint">앞 클립 -> 선택한 클립 · 타임라인의 +/◆</span></div>
+          <p class="hint" id="trFirst" hidden>첫 클립에는 전환을 넣을 수 없습니다. 두 번째 클립부터 고르세요.</p>
+          <div class="presets tr-pick" id="trPick">
+            <button type="button" data-tr="">없음</button>
+            <?php foreach (\App\Libraries\EditParams::TRANSITIONS as $k => $label): ?>
+              <button type="button" data-tr="<?= esc($k, 'attr') ?>"><?= esc($label) ?></button>
+            <?php endforeach ?>
+          </div>
+          <div class="row2" id="trRow">
+            <label>길이(초)<input type="number" id="trDur" min="0.1" max="2" step="0.1" value="0.5"></label>
+            <span class="hint" id="trNote"></span>
+          </div>
+          <div class="row2">
+            <button class="btn sm ghost" id="btnTrAll" title="선택한 전환(없으면 디졸브)을 모든 클립 경계에">모든 경계에 적용</button>
+            <button class="btn sm ghost" id="btnTrNone">전환 모두 빼기</button>
+          </div>
+          <p class="hint">전환하는 동안 두 클립이 겹치므로 전체 길이가 전환 길이만큼 줄어듭니다.</p>
         </div>
         <div class="sec">
           <div class="sec-title">클립 목록</div>
@@ -221,11 +240,30 @@ $icons = [
 
       <div class="panel" data-panel="subtitle">
         <div class="sec">
-          <div class="presets" id="subLayerTabs">
-            <button data-layer="0" class="active">자막 1</button>
-            <button data-layer="1">자막 2</button>
+          <div class="sec-title">레이어 <span class="hint">최대 5개 · 번호가 클수록 위에 그려짐</span></div>
+          <div class="presets layer-tabs" id="subLayerTabs"></div>
+          <div class="row2" style="margin-top:8px">
+            <button class="btn sm secondary" id="btnCueAdd" title="재생 위치에 텍스트를 넣습니다. 고른 레이어가 차 있으면 빈 레이어나 새 레이어에 넣습니다">+ 텍스트 추가</button>
+            <button class="btn sm ghost" id="btnLayerDel" title="고른 레이어와 그 안의 항목을 지웁니다">레이어 삭제</button>
           </div>
-          <label class="switch" style="margin-top:10px"><input type="checkbox" id="subOn"> <span>이 레이어 사용</span></label>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title">효과 <span class="hint">누르면 재생 위치에 1초 추가</span></div>
+          <div class="presets fx-pick" id="fxPick">
+            <?php foreach (\App\Libraries\EditParams::EFFECTS as $k => $label): ?>
+              <button type="button" data-fx="<?= esc($k, 'attr') ?>"><?= esc($label) ?></button>
+            <?php endforeach ?>
+          </div>
+          <div class="field-lite" id="fxSel" hidden style="margin-top:10px">
+            <label for="fxType">선택한 효과</label>
+            <select id="fxType">
+              <?php foreach (\App\Libraries\EditParams::EFFECTS as $k => $label): ?>
+                <option value="<?= esc($k, 'attr') ?>"><?= esc($label) ?></option>
+              <?php endforeach ?>
+            </select>
+            <p class="hint">효과는 그 레이어보다 아래에 있는 영상과 텍스트 전체에 적용됩니다. 길이는 타임라인 블록의 양 끝을 끌어 바꿉니다.</p>
+          </div>
         </div>
 
         <div class="sec" id="subBody">
@@ -272,9 +310,8 @@ $icons = [
         </div>
 
         <div class="sec" id="subCueSec">
-          <div class="sec-title">문장</div>
+          <div class="sec-title">이 레이어의 항목</div>
           <div class="row2">
-            <button class="btn sm secondary" id="btnCueAdd">현재 위치에 추가</button>
             <button class="btn sm ghost" id="btnCueClear">모두 지우기</button>
           </div>
           <div class="autosub" id="autosubRow">
@@ -302,10 +339,9 @@ $icons = [
             <input class="tc-off" id="cueText" maxlength="200" autocomplete="off">
             <p class="hint cue-src" id="cueSrc" hidden></p>
           </div>
-          <div class="row2"><button class="btn sm ghost" id="btnStyleAll">이 디자인을 모든 문장에</button></div>
-          <p class="hint">문장마다 디자인, 폰트, 크기, 색, 위치가 따로 저장됩니다. 문장을 고르면 위 "디자인"이 그 문장을 편집하고, 아무 문장도 고르지 않았을 때는 새로 만들 문장의 기본값을 편집합니다. 전부 같게 맞추려면 "이 디자인을 모든 문장에"를 누르세요.</p>
-          <p class="hint">타임라인 아래 "자막 1 / 자막 2" 줄에서 더블클릭하면 그 자리에 문장이 생기고, 블록을 끌면 위치가, 양 끝을 끌면 길이가 바뀝니다. Del 키로 선택한 문장을 지웁니다.</p>
-          <p class="hint">시간은 원본 기준입니다. 구간을 잘라내면 남은 구간에 맞춰 자동으로 당겨집니다.</p>
+          <div class="row2"><button class="btn sm ghost" id="btnStyleAll">이 디자인을 레이어의 모든 텍스트에</button></div>
+          <p class="hint">텍스트마다 디자인, 폰트, 크기, 색, 위치가 따로 저장되고, 새 텍스트는 마지막으로 만들거나 고친 텍스트의 디자인으로 생깁니다. 화면의 텍스트를 끌어 원하는 위치에 놓을 수 있습니다.</p>
+          <p class="hint">타임라인의 레이어 줄에서 더블클릭하면 그 자리에 텍스트가 생기고, 블록을 끌면 시간이, 양 끝을 끌면 길이가 바뀝니다. Del 키로 선택한 항목을 지웁니다.</p>
         </div>
       </div>
 
@@ -486,12 +522,8 @@ $icons = [
           <div class="binitems" id="binItems"></div>
           <span class="binempty" id="binEmpty">보관 칸 · 불러온 영상이나 위에서 내린 클립이 여기에 놓입니다 (끌어서 위 트랙에 올리기)</span>
         </div>
-        <div class="subtrack" id="subTrack0" data-layer="0">
-          <span class="tl-label">자막 1</span><div class="cues" id="cues0"></div>
-        </div>
-        <div class="subtrack" id="subTrack1" data-layer="1">
-          <span class="tl-label">자막 2</span><div class="cues" id="cues1"></div>
-        </div>
+        <div id="layerLanes"></div>
+        <div class="layer-add"><button class="tb" type="button" id="btnLayerAdd" title="텍스트·효과 레이어 추가 (최대 5개)">+ 레이어</button></div>
         <div class="playhead" id="playhead"><div class="head"></div></div>
       </div>
     </div>
