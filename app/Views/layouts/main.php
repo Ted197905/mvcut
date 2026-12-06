@@ -47,6 +47,7 @@
       <a href="<?= site_url('collect') ?>" class="<?= str_starts_with(uri_string(), 'collect') ? 'active' : '' ?>">수집</a>
       <a href="<?= site_url('drafts') ?>" class="<?= str_starts_with(uri_string(), 'drafts') ? 'active' : '' ?>">초안</a>
       <a href="<?= site_url('ssul') ?>" class="<?= str_starts_with(uri_string(), 'ssul') ? 'active' : '' ?>">AI 썰</a>
+      <a href="<?= site_url('hnews') ?>" class="<?= str_starts_with(uri_string(), 'hnews') ? 'active' : '' ?>">한류 뉴스</a>
       <a href="<?= site_url('hssul') ?>" class="<?= str_starts_with(uri_string(), 'hssul') ? 'active' : '' ?>">한류 썰</a>
       <a href="<?= site_url('xquote') ?>" class="<?= str_starts_with(uri_string(), 'xquote') ? 'active' : '' ?>">인용 대상</a>
       <?php $errs = \App\Libraries\AppLog::recentErrors() ?>

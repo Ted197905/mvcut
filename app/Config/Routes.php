@@ -157,6 +157,20 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->post('job/(:num)/delete', 'Hssul::delete/$1');
     });
 
+    $routes->group('hnews', ['filter' => 'admin'], static function (RouteCollection $routes) {
+        $routes->get('', 'Hnews::index');
+        $routes->get('status', 'Hnews::status');
+        $routes->get('pulse', 'Hnews::pulse');
+        $routes->get('topic/(:num)', 'Hnews::items/$1');
+        $routes->post('topic/(:num)/make', 'Hnews::make/$1');
+        $routes->post('topic/(:num)/hide', 'Hnews::hide/$1');
+        $routes->post('job/(:num)/save', 'Hnews::save/$1');
+        $routes->post('job/(:num)/image', 'Hnews::image/$1');
+        $routes->post('job/(:num)/draft', 'Hnews::draft/$1');
+        $routes->post('job/(:num)/redo', 'Hnews::redo/$1');
+        $routes->post('job/(:num)/delete', 'Hnews::delete/$1');
+    });
+
     $routes->group('ops', ['filter' => 'admin'], static function (RouteCollection $routes) {
         $routes->get('status', 'Ops::status');
         $routes->post('switch', 'Ops::switch');
