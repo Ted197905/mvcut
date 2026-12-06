@@ -49,6 +49,7 @@
       <a href="<?= site_url('ssul') ?>" class="<?= str_starts_with(uri_string(), 'ssul') ? 'active' : '' ?>">AI 썰</a>
       <a href="<?= site_url('hnews') ?>" class="<?= str_starts_with(uri_string(), 'hnews') ? 'active' : '' ?>">한류 뉴스</a>
       <a href="<?= site_url('hssul') ?>" class="<?= str_starts_with(uri_string(), 'hssul') ? 'active' : '' ?>">한류 썰</a>
+      <a href="<?= site_url('qwen') ?>" class="<?= str_starts_with(uri_string(), 'qwen') ? 'active' : '' ?>">Qwen4</a>
       <a href="<?= site_url('xquote') ?>" class="<?= str_starts_with(uri_string(), 'xquote') ? 'active' : '' ?>">인용 대상</a>
       <?php $errs = \App\Libraries\AppLog::recentErrors() ?>
       <a href="<?= site_url('admin/logs') ?>" class="<?= str_starts_with(uri_string(), 'admin/logs') ? 'active' : '' ?>">로그<?= $errs ? ' <span class="nav-badge" title="24시간 안의 오류">' . $errs . '</span>' : '' ?></a>

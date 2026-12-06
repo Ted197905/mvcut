@@ -1,0 +1,140 @@
+<?php
+
+namespace App\Controllers;
+
+use App\Libraries\Ops as O;
+
+/**
+ * /qwen - admin only. A chat page for the local Qwen4 (Ollama model `qwen4-ko` = AtomicChat Qwen4-35B-A3B Uncensored
+ * IQ3_S + the Korean settings of kangyou04/qwen4-local-ko-patch: its system message and sampling values).
+ * The page keeps the conversation in the browser; POST /qwen/chat hands it to Ollama and passes the answer through
+ * as it is written (NDJSON lines, one per token batch). Nothing but chat reaches the model from here: no tools,
+ * no file or shell access.
+ */
+class Qwen extends BaseController
+{
+    public const MODEL  = 'qwen4-ko';
+    /** ui-config.json of the patch (2026-12-06) */
+    public const SYSTEM = '모든 답변과 추가 질문은 자연스러운 한국어로만 작성하세요. 중국어(한자)나 불필요한 영어를 섞지 마세요. 핵심을 간결하고 실용적으로 답하고, 확인되지 않은 사실은 추측하지 마세요.';
+    public const DEFAULTS = ['temperature' => 1.0, 'top_p' => 0.95, 'top_k' => 20, 'min_p' => 0.0, 'repeat_penalty' => 1.0, 'num_ctx' => 8192];
+    private const CTX = [4096, 8192, 16384, 32768];
+
+    private function url(): string
+    {
+        return rtrim(getenv('OLLAMA_URL') ?: 'http://localhost:11434', '/');
+    }
+
+    private function api(string $path, ?array $post = null, int $timeout = 5): ?array
+    {
+        $opt = ['timeout' => $timeout, 'ignore_errors' => true];
+        if ($post !== null) $opt += ['method' => 'POST', 'header' => 'Content-Type: application/json', 'content' => json_encode($post)];
+        $r = @file_get_contents($this->url() . $path, false, stream_context_create(['http' => $opt]));
+        return $r === false ? null : (json_decode($r, true) ?: []);
+    }
+
+    /** installed? what it can do (vision, thinking)? in memory now? what else is in memory? */
+    private function info(): array
+    {
+        $show = $this->api('/api/show', ['model' => self::MODEL]);
+        $ps   = $this->api('/api/ps');
+        $loaded = array_map(static fn ($m) => (string) $m['name'], $ps['models'] ?? []);
+        return [
+            'up' => $ps !== null, 'installed' => $show !== null && empty($show['error']),
+            'caps' => $show['capabilities'] ?? [], 'quant' => $show['details']['quantization_level'] ?? '', 'params' => $show['details']['parameter_size'] ?? '',
+            'loaded' => in_array(self::MODEL, $loaded, true) || in_array(self::MODEL . ':latest', $loaded, true),
+            'others' => array_values(array_filter($loaded, static fn ($n) => ! str_starts_with($n, self::MODEL))),
+        ];
+    }
+
+    public function index()
+    {
+        return view('qwen/index', ['title' => 'Qwen4', 'info' => $this->info(), 'system' => self::SYSTEM, 'defaults' => self::DEFAULTS, 'ctx' => self::CTX, 'model' => self::MODEL]);
+    }
+
+    /** GET /qwen/state */
+    public function state()
+    {
+        return $this->response->setJSON($this->info());
+    }
+
+    /** POST /qwen/unload - the model leaves the GPU and RAM */
+    public function unload()
+    {
+        O::unload(self::MODEL);
+        return $this->response->setJSON(['ok' => true]);
+    }
+
+    /**
+     * POST /qwen/chat  JSON {messages: [{role, content, images?}], system, think, options}
+     * Answers with Ollama's own stream: lines of {"message": {"content", "thinking"}, "done"}; {"ping": true} lines
+     * while the model loads (so nginx does not give up on a silent connection); {"error": "..."} on failure.
+     */
+    public function chat()
+    {
+        $in = $this->request->getJSON(true) ?: [];
+        $msgs = [];
+        $system = trim((string) ($in['system'] ?? ''));
+        if ($system !== '') $msgs[] = ['role' => 'system', 'content' => mb_substr($system, 0, 8000)];
+        $list = array_slice(array_values((array) ($in['messages'] ?? [])), -80);
+        $lastUser = null;
+        foreach ($list as $k => $m) if (($m['role'] ?? '') === 'user') $lastUser = $k;
+        foreach ($list as $k => $m) {
+            $role = (string) ($m['role'] ?? '');
+            $text = (string) ($m['content'] ?? '');
+            if (! in_array($role, ['user', 'assistant'], true) || ($text === '' && empty($m['images']))) continue;
+            $row = ['role' => $role, 'content' => mb_substr($text, 0, 100000)];
+            if ($k === $lastUser && ! empty($m['images'])) {   // pictures go with the question being asked, not with the history
+                $imgs = [];
+                foreach (array_slice((array) $m['images'], 0, 4) as $b64) {
+                    $b64 = preg_replace('#^data:image/[\w.+-]+;base64,#', '', (string) $b64);
+                    if (strlen($b64) <= 6_000_000 && preg_match('#^[A-Za-z0-9+/=\r\n]+$#', $b64)) $imgs[] = $b64;
+                }
+                if ($imgs) $row['images'] = $imgs;
+            }
+            $msgs[] = $row;
+        }
+        if (! $msgs || end($msgs)['role'] !== 'user') return $this->response->setStatusCode(400)->setJSON(['error' => '보낼 내용이 없습니다.']);
+        $o = (array) ($in['options'] ?? []);
+        $num = static fn (string $k, float $lo, float $hi) => max($lo, min($hi, (float) ($o[$k] ?? self::DEFAULTS[$k])));
+        $ctx = (int) ($o['num_ctx'] ?? self::DEFAULTS['num_ctx']);
+        $payload = [
+            'model' => self::MODEL, 'stream' => true, 'keep_alive' => '10m', 'messages' => $msgs,
+            'options' => ['temperature' => $num('temperature', 0, 2), 'top_p' => $num('top_p', 0.05, 1), 'top_k' => (int) $num('top_k', 1, 200),
+                          'min_p' => $num('min_p', 0, 1), 'repeat_penalty' => $num('repeat_penalty', 0.8, 2),
+                          'num_ctx' => in_array($ctx, self::CTX, true) ? $ctx : self::DEFAULTS['num_ctx']],
+        ];
+        if (array_key_exists('think', $in)) $payload['think'] = (bool) $in['think'];
+
+        session_write_close();   // the answer takes minutes: other pages of the same login must not wait for it
+        set_time_limit(0);
+        ignore_user_abort(false);
+        while (ob_get_level() > 0) ob_end_clean();
+        header('Content-Type: application/x-ndjson; charset=utf-8');
+        header('Cache-Control: no-cache');
+        header('X-Accel-Buffering: no');
+        $last = microtime(true);
+        $ch = curl_init($this->url() . '/api/chat');
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE), CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 3600, CURLOPT_NOPROGRESS => false,
+            CURLOPT_WRITEFUNCTION => static function ($ch, string $data) use (&$last) {
+                echo $data;
+                flush();
+                $last = microtime(true);
+                return connection_aborted() ? 0 : strlen($data);   // the page pressed 중지 or went away: Ollama stops writing
+            },
+            CURLOPT_PROGRESSFUNCTION => static function () use (&$last) {
+                if (microtime(true) - $last > 8) {
+                    echo "{\"ping\":true}\n";
+                    flush();
+                    $last = microtime(true);
+                }
+                return connection_aborted() ? 1 : 0;
+            },
+        ]);
+        if (curl_exec($ch) === false && ! connection_aborted()) {
+            echo json_encode(['error' => 'Ollama: ' . curl_error($ch)], JSON_UNESCAPED_UNICODE) . "\n";
+        }
+        exit;
+    }
+}

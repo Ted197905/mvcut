@@ -171,6 +171,13 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->post('job/(:num)/delete', 'Hnews::delete/$1');
     });
 
+    $routes->group('qwen', ['filter' => 'admin'], static function (RouteCollection $routes) {
+        $routes->get('', 'Qwen::index');
+        $routes->get('state', 'Qwen::state');
+        $routes->post('chat', 'Qwen::chat');
+        $routes->post('unload', 'Qwen::unload');
+    });
+
     $routes->group('ops', ['filter' => 'admin'], static function (RouteCollection $routes) {
         $routes->get('status', 'Ops::status');
         $routes->post('switch', 'Ops::switch');
