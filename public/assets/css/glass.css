@@ -208,6 +208,7 @@ main.narrow { padding-top: 56px; }
     height: calc(100vh - var(--nav-h)); height: calc(100dvh - var(--nav-h)); margin: 0; padding: 10px 12px 14px; overflow-y: auto; overscroll-behavior: contain;
     background: var(--bg-elev); border-right: 0.5px solid var(--separator); border-bottom: 0; box-shadow: var(--shadow-lg); }
   .nav.side .nav-links.open { display: flex; }
+  body.has-ops .nav.side .nav-links { height: calc(100vh - var(--nav-h) - 46px); height: calc(100dvh - var(--nav-h) - 46px); }   /* above the admin status bar */
   .nav.side .nav-links a.nl { padding: 10px 10px; font-size: 15px; }
   body.has-side .ops-bar { left: 0; }
   body.has-side main { padding-top: 24px; }
