@@ -203,7 +203,9 @@ main.narrow { padding-top: 56px; }
   .nav.side .spacer { display: block; }
   .nav.side .nav-toggle { display: inline-flex; flex-direction: column; justify-content: center; gap: 4.5px; width: 40px; height: 40px; margin-right: -8px; padding: 0; border: 0; background: none; cursor: pointer; }
   .nav.side .nav-toggle span { display: block; width: 20px; height: 2px; margin: 0 auto; background: var(--label); border-radius: 2px; transition: transform .2s, opacity .2s; }
-  .nav.side .nav-links { display: none; position: fixed; left: 0; top: var(--nav-h); bottom: 0; right: auto; width: min(290px, 86vw); margin: 0; padding: 10px 12px 14px;
+  /* absolute, not fixed: the bar's backdrop-filter makes it the containing block of fixed children (the drawer was 0 tall) */
+  .nav.side .nav-links { display: none; position: absolute; left: 0; top: var(--nav-h); bottom: auto; right: auto; width: min(290px, 86vw);
+    height: calc(100vh - var(--nav-h)); height: calc(100dvh - var(--nav-h)); margin: 0; padding: 10px 12px 14px; overflow-y: auto; overscroll-behavior: contain;
     background: var(--bg-elev); border-right: 0.5px solid var(--separator); border-bottom: 0; box-shadow: var(--shadow-lg); }
   .nav.side .nav-links.open { display: flex; }
   .nav.side .nav-links a.nl { padding: 10px 10px; font-size: 15px; }
