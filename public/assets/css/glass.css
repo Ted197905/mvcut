@@ -211,6 +211,7 @@ main.narrow { padding-top: 56px; }
   body.has-ops .nav.side .nav-links { height: calc(100vh - var(--nav-h) - 46px); height: calc(100dvh - var(--nav-h) - 46px); }   /* above the admin status bar */
   .nav.side .nav-links a.nl { padding: 10px 10px; font-size: 15px; }
   body.has-side .ops-bar { left: 0; }
+  .nav.side .nav-foot { background: var(--bg-elev); border-top: 0.5px solid var(--separator); padding-bottom: 2px; }
   body.has-side main { padding-top: 24px; }
 }
 @media (prefers-reduced-motion: reduce) { .btn, .card, .feature, .nav.side .nav-links a.nl { transition: none; } }
