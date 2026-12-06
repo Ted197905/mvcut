@@ -13,6 +13,8 @@ main.wide.settings.hnews { max-width: 1000px; }
 .hn-seg button.on { background: var(--bg-elev); box-shadow: var(--shadow-sm); font-weight: 600; }
 .hn-bar { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-bottom: 12px; }
 .hn-bar .spacer { flex: 1; }
+.hn-bar .input { width: auto; flex: 0 1 auto; }
+.hn-bar input[type=search] { flex: 1 1 200px; }
 .hn-new { display: none; background: var(--blue-tint, rgba(0,122,255,.12)); color: var(--blue); border-radius: 12px; padding: 9px 14px; font-size: 14px; margin-bottom: 12px; cursor: pointer; text-align: center; }
 .hn-topic, .hn-card { background: var(--bg-elev); border-radius: 16px; padding: 14px 16px; box-shadow: var(--shadow-sm); margin-bottom: 12px; }
 .hn-topic.gone { opacity: .4; }

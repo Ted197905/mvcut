@@ -13,6 +13,8 @@ main.wide.settings.hssul { max-width: 1000px; }
 .hs-seg button.on { background: var(--bg-elev); box-shadow: var(--shadow-sm); font-weight: 600; }
 .hs-bar { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-bottom: 12px; }
 .hs-bar .spacer { flex: 1; }
+.hs-bar .input { width: auto; flex: 0 1 auto; }
+.hs-bar input[type=search] { flex: 1 1 200px; }
 .hs-bar input.input { min-width: 200px; }
 .hs-post, .hs-card { background: var(--bg-elev); border-radius: 16px; padding: 14px 16px; box-shadow: var(--shadow-sm); margin-bottom: 12px; }
 .hs-post.gone { opacity: .4; }
