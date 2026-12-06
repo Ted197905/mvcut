@@ -251,3 +251,4 @@ textarea.input { border-radius: 16px; }
 /* collect */
 .cl-act { border-radius: 980px; box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, .25); }
 .cl-log-box { border-radius: 20px; }
+.hero p, .feature p, .sub { word-break: keep-all; }
