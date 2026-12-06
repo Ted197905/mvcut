@@ -144,6 +144,19 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->post('(:num)/delete', 'Ssul::delete/$1');
     });
 
+    $routes->group('hssul', ['filter' => 'admin'], static function (RouteCollection $routes) {
+        $routes->get('', 'Hssul::index');
+        $routes->get('status', 'Hssul::status');
+        $routes->post('post/(:num)/make', 'Hssul::make/$1');
+        $routes->post('post/(:num)/pick', 'Hssul::pick/$1');
+        $routes->post('post/(:num)/hide', 'Hssul::hide/$1');
+        $routes->post('job/(:num)/save', 'Hssul::save/$1');
+        $routes->post('job/(:num)/image', 'Hssul::image/$1');
+        $routes->post('job/(:num)/draft', 'Hssul::draft/$1');
+        $routes->post('job/(:num)/redo', 'Hssul::redo/$1');
+        $routes->post('job/(:num)/delete', 'Hssul::delete/$1');
+    });
+
     $routes->group('ops', ['filter' => 'admin'], static function (RouteCollection $routes) {
         $routes->get('status', 'Ops::status');
         $routes->post('switch', 'Ops::switch');
