@@ -31,16 +31,27 @@ class Assets extends BaseController
         $ext = strtolower((string) $f->getClientExtension());
         if (! isset(AssetModel::EXT[$ext])) return $this->response->setStatusCode(422)->setJSON(['error' => 'png, jpg, webp, gif, mp4, webm, mov 파일만 올릴 수 있습니다.']);
         if ($f->getSize() > AssetModel::MAX_BYTES) return $this->response->setStatusCode(422)->setJSON(['error' => '300MB까지 올릴 수 있습니다.']);
-        // what the file really is, not what its name says
-        $probe = Ffmpeg::probe($f->getTempName());
+        // an animated WebP: the browser plays it as it is, the encode gets an APNG copy (made below, once it has an id)
+        $anim = null;
+        if ($ext === 'webp' && Ffmpeg::webpAnimated($f->getTempName())) {
+            $py  = Ffmpeg::python();
+            $tmp = $f->getTempName() . '.apng';
+            $r   = $py ? Ffmpeg::run([$py, ROOTPATH . 'bin/webp_apng.py', '--in', $f->getTempName(), '--out', $tmp], 300, ['PYTHONPATH' => rtrim(ROOTPATH, '/') . '/pylibs']) : null;
+            $anim = $r && $r['code'] === 0 ? json_decode((string) $r['stdout'], true) : null;
+            if (! is_array($anim) || ! is_file($tmp)) {
+                @unlink($tmp);
+                return $this->response->setStatusCode(422)->setJSON(['error' => '움직이는 webp를 읽지 못했습니다.']);
+            }
+            $probe = ['width' => $anim['width'], 'height' => $anim['height'], 'duration' => $anim['duration'], 'media_type' => 'video'];
+        } else {
+            // what the file really is, not what its name says
+            $probe = Ffmpeg::probe($f->getTempName());
+        }
         if (! $probe || empty($probe['width']) || empty($probe['height'])) {
             return $this->response->setStatusCode(422)->setJSON(['error' => '이미지나 영상으로 읽을 수 없는 파일입니다.']);
         }
-        if ($ext === 'webp' && Ffmpeg::webpAnimated($f->getTempName())) {
-            return $this->response->setStatusCode(422)->setJSON(['error' => '움직이는 webp는 지원하지 않습니다. gif나 mp4로 올려 주세요.']);
-        }
         $ext  = $ext === 'jpeg' ? 'jpg' : $ext;
-        $kind = AssetModel::EXT[$ext];
+        $kind = $anim ? 'gif' : AssetModel::EXT[$ext];   // an animated picture, like a gif
         $model = new AssetModel();
         $name  = mb_substr(preg_replace('/[\x00-\x1f]+/u', ' ', pathinfo((string) $f->getClientName(), PATHINFO_FILENAME)), 0, 120) ?: 'asset';
         $id = (int) $model->insert(['user_id' => $userId, 'name' => $name, 'ext' => $ext, 'kind' => $kind,
@@ -53,8 +64,10 @@ class Assets extends BaseController
             $f->move($dir, $id . '.' . $ext, true);
         } catch (\Throwable $e) {
             $model->delete($id);
+            if ($anim) @unlink($tmp);
             return $this->response->setStatusCode(500)->setJSON(['error' => '파일을 저장하지 못했습니다.']);
         }
+        if ($anim) { @rename($tmp, $dir . '/' . $id . '.apng') || (@copy($tmp, $dir . '/' . $id . '.apng') && @unlink($tmp)); @chmod($dir . '/' . $id . '.apng', 0664); }
         @chmod(AssetModel::path($row), 0664);
         if ($kind === 'video') Ffmpeg::thumbnail(AssetModel::path($row), AssetModel::poster($row), (float) $row['duration']);
         return $this->response->setJSON(['ok' => true, 'item' => self::item($row)]);
@@ -68,6 +81,7 @@ class Assets extends BaseController
         if (! $row) return $this->response->setStatusCode(404)->setJSON(['error' => 'not found']);
         @unlink(AssetModel::path($row));
         @unlink(AssetModel::poster($row));
+        @unlink(AssetModel::dir((int) $row['user_id']) . '/' . $row['id'] . '.apng');
         $model->delete($id);
         return $this->response->setJSON(['ok' => true]);
     }

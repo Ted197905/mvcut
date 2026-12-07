@@ -1168,7 +1168,7 @@ class JobRunner
                 if (($cue['kind'] ?? '') === 'asset') {
                     $assetModel ??= new \App\Models\AssetModel();
                     $row  = $assetModel->find((int) $cue['a']);
-                    $path = $row ? \App\Models\AssetModel::path($row) : '';
+                    $path = $row ? \App\Models\AssetModel::renderPath($row) : '';
                     if (! $row || ! is_file($path) || $span[1] - $span[0] < 0.05) continue;
                     // a picture is held, a gif or a clip is looped, for as long as the item runs
                     $opt = match ($row['kind']) { 'video' => ['-stream_loop', '-1'], 'gif' => ['-ignore_loop', '0'], default => ['-loop', '1'] };

@@ -30,6 +30,13 @@ class AssetModel extends Model
         return self::dir((int) $row['user_id']) . '/' . $row['id'] . '.jpg';
     }
 
+    /** The file the encode reads: an animated WebP has an APNG copy (ffmpeg cannot read the WebP's frames). */
+    public static function renderPath(array $row): string
+    {
+        $apng = self::dir((int) $row['user_id']) . '/' . $row['id'] . '.apng';
+        return is_file($apng) ? $apng : self::path($row);
+    }
+
     public function findOwned(int $id, int $userId): ?array
     {
         return $this->where('id', $id)->where('user_id', $userId)->first();
