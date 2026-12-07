@@ -90,6 +90,8 @@ class Qwen extends BaseController
      * POST /qwen/chat  JSON {messages: [{role, content, images?}], system, think, options}
      * Answers with Ollama's own stream: lines of {"message": {"content", "thinking"}, "done"}; {"ping": true} lines
      * while the model loads (so nginx does not give up on a silent connection); {"error": "..."} on failure.
+     * The answer does not depend on the page staying connected (a phone that locks drops the connection): every line
+     * also goes to writable/chat/<id>.ndjson, closed by {"end": true}, and GET /qwen/tail/<id> reads on from there.
      */
     public function chat()
     {
@@ -130,13 +132,17 @@ class Qwen extends BaseController
 
         // the question comes first: the automatic work (collector, judge, translate, drafts ...) waits from now until
         // five minutes after the answer, and the models it had loaded leave the memory for this one
+        $file = $this->file((string) ($in['id'] ?? '')) ?? $this->file(bin2hex(random_bytes(8)));
+        if (! is_dir(dirname($file))) @mkdir(dirname($file), 0775, true);
+        foreach (glob(dirname($file) . '/*') ?: [] as $old) if (filemtime($old) < time() - 86400) @unlink($old);
+        $fh = fopen($file, 'wb');
         O::hold();
         sleep(3);   // the loops notice within two seconds; a request they had already sent finishes on its still loaded model
         O::unloadOthers($payload['model']);
         $hold = time();
         session_write_close();   // the answer takes minutes: other pages of the same login must not wait for it
         set_time_limit(0);
-        ignore_user_abort(false);
+        ignore_user_abort(true);   // the page may leave and come back (tail); only 중지 (the .stop file) ends the answer
         while (ob_get_level() > 0) ob_end_clean();
         header('Content-Type: application/x-ndjson; charset=utf-8');
         header('Cache-Control: no-cache');
@@ -146,27 +152,90 @@ class Qwen extends BaseController
         curl_setopt_array($ch, [
             CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE), CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
             CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 3600, CURLOPT_NOPROGRESS => false,
-            CURLOPT_WRITEFUNCTION => static function ($ch, string $data) use (&$last, &$hold) {
+            CURLOPT_WRITEFUNCTION => static function ($ch, string $data) use (&$last, &$hold, $fh, $file) {
+                fwrite($fh, $data);
                 echo $data;
                 flush();
                 $last = microtime(true);
                 if (time() - $hold >= 30) { O::hold(); $hold = time(); }   // still answering: the wait moves with it
-                return connection_aborted() ? 0 : strlen($data);   // the page pressed 중지 or went away: Ollama stops writing
+                return is_file($file . '.stop') ? 0 : strlen($data);   // 중지: Ollama stops writing
             },
-            CURLOPT_PROGRESSFUNCTION => static function () use (&$last, &$hold) {
+            CURLOPT_PROGRESSFUNCTION => static function () use (&$last, &$hold, $file) {
                 if (time() - $hold >= 30) { O::hold(); $hold = time(); }
                 if (microtime(true) - $last > 8) {
                     echo "{\"ping\":true}\n";
                     flush();
                     $last = microtime(true);
                 }
-                return connection_aborted() ? 1 : 0;
+                return is_file($file . '.stop') ? 1 : 0;
             },
         ]);
-        if (curl_exec($ch) === false && ! connection_aborted()) {
-            echo json_encode(['error' => 'Ollama: ' . curl_error($ch)], JSON_UNESCAPED_UNICODE) . "\n";
-        }
+        $end = '';
+        if (curl_exec($ch) === false && ! is_file($file . '.stop')) $end = json_encode(['error' => 'Ollama: ' . curl_error($ch)], JSON_UNESCAPED_UNICODE) . "\n";
+        $end .= "{\"end\":true}\n";
+        fwrite($fh, $end);
+        fclose($fh);
+        echo $end;
         O::hold();   // five minutes from the end of the answer; a new question starts them again
         exit;
+    }
+
+    /** Where the lines of answer <id> are kept, or null for a bad id. */
+    private function file(string $id): ?string
+    {
+        return preg_match('/^[a-f0-9]{16}$/', $id) ? WRITEPATH . 'chat/' . $id . '.ndjson' : null;
+    }
+
+    /** POST /qwen/stop/<id> - 중지: the answer being written ends (the page leaving does not end it). */
+    public function stop(string $id)
+    {
+        $file = $this->file($id);
+        if ($file && is_file($file)) touch($file . '.stop');
+        return $this->response->setJSON(['ok' => true]);
+    }
+
+    /**
+     * GET /qwen/tail/<id>?line=N - the lines of answer <id> after the first N, then the new ones as they are written,
+     * until {"end": true}. For a page whose connection dropped in the middle of an answer.
+     */
+    public function tail(string $id)
+    {
+        $file = $this->file($id);
+        if (! $file || ! is_file($file)) return $this->response->setStatusCode(404)->setJSON(['error' => '이 답은 서버에 남아 있지 않습니다.']);
+        $skip = max(0, (int) $this->request->getGet('line'));
+        session_write_close();
+        set_time_limit(0);
+        while (ob_get_level() > 0) ob_end_clean();
+        header('Content-Type: application/x-ndjson; charset=utf-8');
+        header('Cache-Control: no-cache');
+        header('X-Accel-Buffering: no');
+        $fh = fopen($file, 'rb');
+        $buf = '';
+        $last = $alive = microtime(true);
+        for (;;) {
+            $chunk = fread($fh, 65536);
+            if ($chunk !== false && $chunk !== '') {
+                $buf .= $chunk;
+                $alive = microtime(true);
+                while (($nl = strpos($buf, "\n")) !== false) {
+                    $line = substr($buf, 0, $nl + 1);
+                    $buf = substr($buf, $nl + 1);
+                    if (trim($line) === '') continue;
+                    if ($skip > 0) { $skip--; continue; }
+                    echo $line;
+                    $last = microtime(true);
+                    if (trim($line) === '{"end":true}') { flush(); exit; }
+                }
+                flush();
+                continue;
+            }
+            if (microtime(true) - $alive > 60) {   // nothing new for a while: is its writer gone? (a model being loaded writes nothing for minutes)
+                clearstatcache(true, $file);
+                if (time() - filemtime($file) > 900) { echo "{\"error\":\"답을 쓰던 작업이 끝나지 않고 멈췄습니다.\"}\n{\"end\":true}\n"; flush(); exit; }
+            }
+            if (microtime(true) - $last > 8) { echo "{\"ping\":true}\n"; flush(); $last = microtime(true); }
+            if (connection_aborted()) exit;
+            usleep(300000);
+        }
     }
 }

@@ -85,7 +85,7 @@ main.wide.settings.qwen { max-width: 860px; }
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode / full */ } } };
   let msgs = store.get(K + '.msgs', []);   // [{role, content, thinking?, stats?}] (pictures are not kept)
-  let pics = [], busy = null;
+  let pics = [], busy = null, cur = null;   // cur: id of the answer being written (the server keeps writing it without the page)
 
   // small markdown: fenced code, inline code, bold, paragraphs
   const md = (text) => {
@@ -141,27 +141,31 @@ main.wide.settings.qwen { max-width: 860px; }
   const bottom = () => window.scrollTo({ top: document.documentElement.scrollHeight });
   render();
 
-  const ask = async () => {
+  const hdr = () => { const c = MV.csrf(); return { 'X-Requested-With': 'XMLHttpRequest', ...(c ? { 'X-CSRF-TOKEN': c.hash } : {}) }; };
+  // run: {id, t0} of an answer this page was reading before it was reloaded - it is read again from the server
+  const ask = async (run) => {
     const s = settings();
     const body = { messages: msgs.map((m, k) => ({ role: m.role, content: m.content, ...(m.pics && k === msgs.length - 1 ? { images: m.pics } : {}) })), system: s.system, options: s.options };
     if ((info.caps || []).includes('thinking')) body.think = s.think;
-    const ans = { role: 'assistant', content: '', thinking: '', stats: '쓰는 중...' };
-    msgs.push(ans);
+    const ans = run ? msgs[msgs.length - 1] : { role: 'assistant', content: '', thinking: '', stats: '쓰는 중...' };
+    if (run) { ans.content = ''; ans.thinking = ''; } else msgs.push(ans);
+    const id = run ? run.id : [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    body.id = cur = id;
     busy = new AbortController();
     $('qwStop').hidden = false; $('qwSend').disabled = true;
     render(); bottom();
-    const el = log.lastElementChild, t0 = Date.now();
+    const el = log.lastElementChild, t0 = run ? run.t0 : Date.now();
+    store.set(K + '.run', { id, t0 });
     const paint = () => {
       el.querySelector('.qw-body').innerHTML = md(ans.content) || `<p class="muted">${ans.thinking ? '생각하는 중...' : '모델을 올리는 중...'}</p>`;
       el.querySelector('.qw-foot span').textContent = ans.stats;
       const near = document.documentElement.scrollHeight - window.scrollY - window.innerHeight < 160;
       if (near) bottom();
     };
-    try {
-      const c = MV.csrf();
-      const r = await fetch(U + '/chat', { method: 'POST', signal: busy.signal, body: JSON.stringify(body),
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', ...(c ? { 'X-CSRF-TOKEN': c.hash } : {}) } });
-      if (!r.ok) { let j = null; try { j = await r.json(); } catch (e) { /* not JSON */ } throw new Error(j?.error || 'HTTP ' + r.status); }
+    let seen = 0, ended = false;   // answer lines read so far (pings not counted): where tail goes on
+    const fatal = (m) => Object.assign(new Error(m), { fatal: true });
+    const feed = async (r) => {
+      if (!r.ok) { let j = null; try { j = await r.json(); } catch (e) { /* not JSON */ } throw fatal(j?.error || 'HTTP ' + r.status); }
       const reader = r.body.getReader(), dec = new TextDecoder();
       let buf = '';
       for (;;) {
@@ -173,7 +177,10 @@ main.wide.settings.qwen { max-width: 860px; }
           const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
           if (!line) continue;
           let j; try { j = JSON.parse(line); } catch (e) { continue; }
-          if (j.error) throw new Error(j.error);
+          if (j.ping) continue;
+          seen++;
+          if (j.end) { ended = true; continue; }
+          if (j.error) throw fatal(j.error);
           if (j.message) { ans.content += j.message.content || ''; ans.thinking += j.message.thinking || ''; }
           if (j.done) {
             const tps = j.eval_count && j.eval_duration ? (j.eval_count / (j.eval_duration / 1e9)).toFixed(1) + ' tok/s' : '';
@@ -182,10 +189,26 @@ main.wide.settings.qwen { max-width: 860px; }
           paint();
         }
       }
-      if (ans.stats.startsWith('쓰는 중')) ans.stats = '끊김 · ' + Math.round((Date.now() - t0) / 1000) + '초';
+    };
+    try {
+      // the connection may drop (phone locked, another app in front): the server goes on writing, the page reads on from line `seen`
+      for (let first = !run; !ended; first = false) {
+        try {
+          await feed(first
+            ? await fetch(U + '/chat', { method: 'POST', signal: busy.signal, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...hdr() } })
+            : await fetch(U + '/tail/' + id + '?line=' + seen, { signal: busy.signal, headers: hdr() }));
+        } catch (err) {
+          if (err.name === 'AbortError' || err.fatal) throw err;
+        }
+        if (ended) break;
+        if (!ans.stats.includes('토큰')) { ans.stats = '다시 연결하는 중... ' + Math.round((Date.now() - t0) / 1000) + '초'; paint(); }
+        await new Promise((ok) => setTimeout(ok, 2000));
+      }
     } catch (err) {
       ans.stats = err.name === 'AbortError' ? '중지함' : '오류: ' + err.message;
     }
+    cur = null;
+    try { localStorage.removeItem(K + '.run'); } catch (e) { /* private mode */ }
     busy = null;
     $('qwStop').hidden = true; $('qwSend').disabled = false;
     if (!ans.content && !ans.thinking && ans.stats.startsWith('오류')) { msgs.pop(); render(); const e = document.createElement('div'); e.className = 'qw-off'; e.textContent = ans.stats; log.appendChild(e); }
@@ -202,8 +225,10 @@ main.wide.settings.qwen { max-width: 860px; }
     ask();
   });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.innerWidth > 700) { e.preventDefault(); $('qwForm').requestSubmit(); } });
-  $('qwStop').addEventListener('click', () => busy?.abort());
-  $('qwNew').addEventListener('click', () => { if (busy) busy.abort(); msgs = []; render(); input.focus(); });
+  const stop = () => { if (cur) fetch(U + '/stop/' + cur, { method: 'POST', headers: hdr() }).catch(() => {}); busy?.abort(); };
+  $('qwStop').addEventListener('click', stop);
+  $('qwNew').addEventListener('click', () => { stop(); msgs = []; render(); input.focus(); });
+  { const run = store.get(K + '.run', null); if (run?.id && msgs.length && msgs[msgs.length - 1].role === 'assistant') ask(run); }
   $('qwUnload').addEventListener('click', async () => {
     const c = MV.csrf(), b = new FormData(); if (c) b.append(c.name, c.hash);
     await fetch(U + '/unload', { method: 'POST', body: b, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
