@@ -22,6 +22,7 @@ class Fanfic extends BaseController
                             'care' => '간호와 위로', 'reunion' => '재회 (전 연인)', 'fantasy' => '판타지'];
     public const FORMS   = ['ssul' => 'X 썰 (훅 + 본문 + 답글)', 'short' => '단편 (1,200~1,800자)', 'talk' => 'TALK (메신저 대화)'];
     public const MODELS  = ['gemma' => 'Gemma4', 'qwen' => 'Qwen4'];
+    public const PAIRS   = ['het' => '여주 (HL)', 'bl' => 'BL (멤버 x 멤버)', 'gl' => 'GL (여성 인물 x 여주)'];
     private const STATUS = ['queued' => ['대기', 'warn'], 'running' => ['쓰는 중', 'warn'], 'done' => ['완료', 'ok'], 'failed' => ['실패', 'bad']];
 
     private function t(string $table): string
@@ -55,7 +56,7 @@ class Fanfic extends BaseController
         $c = $this->cfg();
         if (empty($c['members']) || empty($c['tropes'])) return [self::MEMBERS, self::TROPES];
         $m = [];
-        foreach ($c['members'] as $k => $v) $m[$k] = $v['name'] . ' (' . (int) $v['age'] . ', ' . mb_strimwidth((string) $v['role'], 0, 24, '...') . ')';
+        foreach ($c['members'] as $k => $v) $m[$k] = $v['name'] . ' (' . (($v['gender'] ?? 'm') === 'f' ? '여, ' : '') . (int) $v['age'] . ', ' . mb_strimwidth((string) $v['role'], 0, 24, '...') . ')';
         return [$m, array_map(static fn ($t) => (string) $t['label'], $c['tropes'])];
     }
 
@@ -75,6 +76,8 @@ class Fanfic extends BaseController
         return [
             'id' => (int) $j['id'], 'parent' => (int) $j['parent_id'], 'status' => $j['status'], 'label' => $label, 'cls' => $cls,
             'member' => explode(' (', $members[$j['member']] ?? $j['member'])[0], 'trope' => $tropes[$j['trope']] ?? $j['trope'], 'trend' => (bool) ($j['trend'] ?? 0),
+            'pairing' => ($j['pairing'] ?? 'het') === 'het' ? '' : strtoupper((string) $j['pairing']), 'partner' => explode(' (', $members[$j['partner'] ?? ''] ?? '')[0],
+            'keyword' => (string) ($meta['keyword'] ?? ($j['keyword'] ?? '')), 'auto' => (bool) ($j['auto'] ?? 0),
             'form' => $j['form'], 'formName' => explode(' (', self::FORMS[$j['form']] ?? $j['form'])[0], 'model' => self::MODELS[$j['model']] ?? $j['model'],
             'note' => (string) $j['note'], 'seed' => (string) ($meta['seed'] ?? $j['seed']), 'plan' => (string) ($meta['plan'] ?? ''), 'warn' => (string) ($meta['warn'] ?? ''),
             'title' => (string) $j['title'], 'body' => (string) $j['body'], 'reply' => (string) $j['reply'], 'error' => (string) $j['error'],
@@ -90,7 +93,8 @@ class Fanfic extends BaseController
         $at = db_connect()->table($this->t('fanfic_store'))->where('name', 'fanfic_learn_at')->get()->getRowArray();
         return view('fanfic/index', ['title' => '팬픽 썰', 'jobs' => array_map(fn ($j) => $this->present($j), $rows), 'on' => Ops::on('fanfic'),
             'members' => $members, 'tropes' => $tropes, 'trends' => $this->store_('fanfic_trends'), 'suggest' => $this->store_('fanfic_suggest'),
-            'trendOn' => Ops::on('fanfic_trend'), 'asked' => $at && (string) $at['value'] === '0']);
+            'trendOn' => Ops::on('fanfic_trend'), 'asked' => $at && (string) $at['value'] === '0',
+            'auto' => $this->store_('fanfic_auto') + ['n' => 6, 'model' => 'gemma', 'form' => 'any', 'pairing' => 'any']]);
     }
 
     private function queued(): string
@@ -108,6 +112,8 @@ class Fanfic extends BaseController
         $trope  = $pick('trope', $tropes);
         $form   = $pick('form', self::FORMS) ?? 'ssul';
         $model  = $pick('model', self::MODELS) ?? 'gemma';
+        $pair   = $pick('pairing', self::PAIRS);
+        $kw     = mb_substr(trim(preg_replace('/\s+/u', ' ', (string) $this->request->getPost('keyword'))), 0, 100);
         $seed   = mb_substr(trim((string) $this->request->getPost('seed')), 0, 300);
         $note   = mb_substr(trim((string) $this->request->getPost('note')), 0, 500);
         $n      = max(1, min(5, (int) $this->request->getPost('n')));
@@ -117,9 +123,11 @@ class Fanfic extends BaseController
         $ts = array_keys($tropes);
         shuffle($ms);
         shuffle($ts);
+        $turn = random_int(0, 2);
         for ($i = 0; $i < $n; $i++) {
             $db->table($this->t('fanfic_jobs'))->insert([
                 'model' => $model, 'form' => $form, 'member' => $member ?? $ms[$i % count($ms)], 'trope' => $trope ?? $ts[$i % count($ts)],
+                'pairing' => $pair ?? array_keys(self::PAIRS)[($i + $turn) % 3], 'keyword' => $kw ?: null,
                 'seed' => $seed ?: null, 'note' => $note ?: null, 'trend' => $this->request->getPost('trend') === '1' ? 1 : 0,
                 'status' => 'queued', 'created_at' => gmdate('Y-m-d H:i:s'),
             ]);
@@ -185,6 +193,7 @@ class Fanfic extends BaseController
         $db = db_connect();
         $db->table($this->t('fanfic_jobs'))->insert([
             'parent_id' => $id, 'model' => $j['model'], 'form' => $j['form'], 'member' => $j['member'], 'trope' => $j['trope'], 'trend' => (int) ($j['trend'] ?? 0),
+            'pairing' => $j['pairing'] ?? 'het', 'partner' => $j['partner'] ?? null,
             'note' => mb_substr(trim((string) $this->request->getPost('note')), 0, 500) ?: null, 'status' => 'queued', 'created_at' => gmdate('Y-m-d H:i:s'),
         ]);
         return $this->response->setJSON(['ok' => true, 'msg' => '다음 화를 요청했습니다.', 'jobs' => [$this->present($this->job((int) $db->insertID()))]]);
@@ -215,7 +224,7 @@ class Fanfic extends BaseController
         if ($out['group']['name'] === '' || $out['group']['agency'] === '' || $out['group']['fandom'] === '') return [null, '그룹 이름, 소속사, 팬덤 이름을 채워 주세요.'];
         foreach ((array) ($in['members'] ?? []) as $k => $m) {
             if (! $key($k) || ! is_array($m)) continue;
-            $row = ['name' => $str($m['name'] ?? '', 20), 'age' => (int) ($m['age'] ?? 0), 'role' => $str($m['role'] ?? '', 60),
+            $row = ['name' => $str($m['name'] ?? '', 20), 'gender' => ($m['gender'] ?? 'm') === 'f' ? 'f' : 'm', 'age' => (int) ($m['age'] ?? 0), 'role' => $str($m['role'] ?? '', 60),
                     'char' => $str($m['char'] ?? '', 400), 'voice' => $str($m['voice'] ?? '', 400), 'habit' => $str($m['habit'] ?? '', 300)];
             if ($row['name'] === '' || $row['char'] === '' || $row['voice'] === '') return [null, '멤버의 이름, 성격, 말투는 비울 수 없습니다.'];
             if ($row['age'] < 20 || $row['age'] > 60) return [null, $row['name'] . ': 나이는 20~60세만 됩니다 (등장인물은 모두 성인).'];
@@ -269,6 +278,16 @@ class Fanfic extends BaseController
         $cfg['tropes'][$k]['seeds'][] = $text;
         $this->put('fanfic_config', $cfg);
         return $this->response->setJSON(['ok' => true, 'msg' => '"' . $cfg['tropes'][$k]['label'] . '"의 출발 상황에 추가했습니다.']);
+    }
+
+    /** POST /fanfic/auto  n (texts a night, 0 = off), model, form, pairing - written by themselves between 00 and 08 */
+    public function auto()
+    {
+        $in = fn (string $k, array $ok, string $d) => in_array($v = (string) $this->request->getPost($k), $ok, true) ? $v : $d;
+        $n = max(0, min(30, (int) $this->request->getPost('n')));
+        $this->put('fanfic_auto', ['n' => $n, 'model' => $in('model', array_keys(self::MODELS), 'gemma'),
+            'form' => $in('form', array_keys(self::FORMS), 'any'), 'pairing' => $in('pairing', array_keys(self::PAIRS), 'any')]);
+        return $this->response->setJSON(['ok' => true, 'msg' => $n ? "자동 작성: 매일 0~8시에 {$n}편을 씁니다." : '자동 작성을 껐습니다.']);
     }
 
     /** POST /fanfic/learn - the lists read again at the timer's next check (within 10 minutes) */
