@@ -131,6 +131,7 @@ class Qwen extends BaseController
         // the question comes first: the automatic work (collector, judge, translate, drafts ...) waits from now until
         // five minutes after the answer, and the models it had loaded leave the memory for this one
         O::hold();
+        sleep(3);   // the loops notice within two seconds; a request they had already sent finishes on its still loaded model
         O::unloadOthers($payload['model']);
         $hold = time();
         session_write_close();   // the answer takes minutes: other pages of the same login must not wait for it
