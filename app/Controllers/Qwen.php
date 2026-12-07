@@ -62,6 +62,7 @@ class Qwen extends BaseController
             'caps' => $show['capabilities'] ?? [], 'quant' => $show['details']['quantization_level'] ?? '', 'params' => $show['details']['parameter_size'] ?? '',
             'loaded' => in_array($model, $loaded, true) || in_array($model . ':latest', $loaded, true),
             'others' => array_values(array_filter($loaded, static fn ($n) => ! str_starts_with($n, $model))),
+            'held' => O::held(),
         ];
     }
 
@@ -127,6 +128,11 @@ class Qwen extends BaseController
         ];
         if (array_key_exists('think', $in)) $payload['think'] = (bool) $in['think'];
 
+        // the question comes first: the automatic work (collector, judge, translate, drafts ...) waits from now until
+        // five minutes after the answer, and the models it had loaded leave the memory for this one
+        O::hold();
+        O::unloadOthers($payload['model']);
+        $hold = time();
         session_write_close();   // the answer takes minutes: other pages of the same login must not wait for it
         set_time_limit(0);
         ignore_user_abort(false);
@@ -139,13 +145,15 @@ class Qwen extends BaseController
         curl_setopt_array($ch, [
             CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE), CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
             CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 3600, CURLOPT_NOPROGRESS => false,
-            CURLOPT_WRITEFUNCTION => static function ($ch, string $data) use (&$last) {
+            CURLOPT_WRITEFUNCTION => static function ($ch, string $data) use (&$last, &$hold) {
                 echo $data;
                 flush();
                 $last = microtime(true);
+                if (time() - $hold >= 30) { O::hold(); $hold = time(); }   // still answering: the wait moves with it
                 return connection_aborted() ? 0 : strlen($data);   // the page pressed 중지 or went away: Ollama stops writing
             },
-            CURLOPT_PROGRESSFUNCTION => static function () use (&$last) {
+            CURLOPT_PROGRESSFUNCTION => static function () use (&$last, &$hold) {
+                if (time() - $hold >= 30) { O::hold(); $hold = time(); }
                 if (microtime(true) - $last > 8) {
                     echo "{\"ping\":true}\n";
                     flush();
@@ -157,6 +165,7 @@ class Qwen extends BaseController
         if (curl_exec($ch) === false && ! connection_aborted()) {
             echo json_encode(['error' => 'Ollama: ' . curl_error($ch)], JSON_UNESCAPED_UNICODE) . "\n";
         }
+        O::hold();   // five minutes from the end of the answer; a new question starts them again
         exit;
     }
 }

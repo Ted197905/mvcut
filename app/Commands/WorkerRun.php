@@ -86,7 +86,7 @@ class WorkerRun extends BaseCommand
             if (time() >= $nextAutoLib) {
                 $nextAutoLib = time() + 300;
                 try {
-                    if (\App\Libraries\Ops::on('autolib')) {
+                    if (\App\Libraries\Ops::on('autolib') && ! \App\Libraries\Ops::held()) {   // a chat with a local model comes first
                         [$n, $dup] = \App\Libraries\AutoLib::run(5);
                         if ($n || $dup) $log("autolib: {$n} copied, {$dup} duplicates");
                         if ($n >= 5) $nextAutoLib = time() + 30;   // more waiting

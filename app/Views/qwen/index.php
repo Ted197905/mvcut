@@ -113,7 +113,8 @@ main.wide.settings.qwen { max-width: 860px; }
   const state = () => {
     const can = (c) => (info.caps || []).includes(c);
     $('qwState').textContent = !info.up ? 'Ollama 꺼짐' : !info.installed ? '모델 없음' : (info.loaded ? '메모리에 올라와 있음' : '내려가 있음 (첫 답까지 1~2분)')
-      + (info.others?.length ? ' · 같이 올라온 모델: ' + info.others.join(', ') : '');
+      + (info.others?.length ? ' · 같이 올라온 모델: ' + info.others.join(', ') : '')
+      + (info.held ? ' · 자동 작업 대기 중 (' + new Date(info.held * 1000).toTimeString().slice(0, 5) + '까지 새 질문이 없으면 다시 시작)' : '');
     $('qwImgBtn').hidden = !can('vision');
     $('qwThink').closest('div').hidden = !can('thinking');
   };

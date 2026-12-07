@@ -45,6 +45,7 @@
         const label = j.phase.name === 'select' ? '선정' : '초안 작성';
         html.unshift('<span class="ops-chip phase"><b>단계 ' + esc(label) + '</b> ' + esc(j.phase.detail) + ' · 수집은 끝날 때까지 대기</span>');
       }
+      if (j.held && !j.paused) html.unshift('<span class="ops-chip phase"><b>채팅 우선</b> 자동 작업 대기 중 · ' + hhmm(j.held) + '까지 새 질문이 없으면 다시 시작</span>');
       if (j.paused) html.unshift('<span class="ops-chip off"><b>일시 정지 중</b> ' + hhmm(j.paused.since) + '부터 · 재개하면 멈춘 곳부터 이어서 합니다</span>');
       else if (off.length) html.push('<span class="ops-chip off">꺼짐: ' + esc(off.join(', ')) + '</span>');
       pauseBtn.textContent = j.paused ? '재개' : '일시 정지';

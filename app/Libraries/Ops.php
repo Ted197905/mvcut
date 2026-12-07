@@ -89,7 +89,7 @@ class Ops
             $jobs[] = ['id' => (int) $j['id'], 'type' => $j['type'], 'progress' => (int) $j['progress'], 'mine' => (int) $j['user_id'] === $userId,
                        'since' => $j['started_at'] ? $now - strtotime($j['started_at']) : null];
         }
-        return ['parts' => $parts, 'models' => $models, 'jobs' => $jobs, 'paused' => self::paused(), 'phase' => $phase];
+        return ['parts' => $parts, 'models' => $models, 'jobs' => $jobs, 'paused' => self::paused(), 'phase' => $phase, 'held' => self::held()];
     }
 
     /** ['since' => unix] while 일시 정지 is on, null otherwise. */
@@ -170,6 +170,49 @@ class Ops
         if (! isset(self::PARTS[$name])) return;
         db_connect()->query('INSERT INTO ' . self::t('switches') . ' (name, enabled, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) '
                             . 'ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), updated_at = VALUES(updated_at)', [$name, $on ? 1 : 0]);
+    }
+
+    /**
+     * A chat with a local model (/qwen, /gemma) comes first: while the hold runs, every automatic part waits
+     * (hallyuwire ops.on() answers False, the worker's automatic work is skipped), so the models they use do not take
+     * the memory or the queue. It is pushed forward while an answer is written and ends HOLD_AFTER seconds after the
+     * last one; the parts then carry on by themselves. settings.chat_hold_until = unix time.
+     */
+    public const HOLD = 'chat_hold_until';
+    public const HOLD_AFTER = 300;
+
+    public static function hold(int $seconds = self::HOLD_AFTER): int
+    {
+        $until = time() + $seconds;
+        try {
+            db_connect()->query('INSERT INTO ' . self::t('settings') . ' (name, value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) '
+                                . 'ON DUPLICATE KEY UPDATE value = VALUES(value), updated_at = VALUES(updated_at)', [self::HOLD, (string) $until]);
+        } catch (\Throwable $e) {
+        }
+        return $until;
+    }
+
+    /** Until when the automatic work waits for the chat (unix time), or null. */
+    public static function held(): ?int
+    {
+        try {
+            $row = db_connect()->table(self::t('settings'))->where('name', self::HOLD)->get()->getRowArray();
+        } catch (\Throwable $e) {
+            return null;
+        }
+        $until = (int) ($row['value'] ?? 0);
+        return $until > time() ? $until : null;
+    }
+
+    /** Unloads every model but $keep (the chat's own), so it gets the memory. */
+    public static function unloadOthers(string $keep): void
+    {
+        $url = rtrim(getenv('OLLAMA_URL') ?: 'http://localhost:11434', '/');
+        $ps  = json_decode((string) @file_get_contents($url . '/api/ps', false, stream_context_create(['http' => ['timeout' => 2]])), true);
+        foreach ($ps['models'] ?? [] as $m) {
+            $name = (string) $m['name'];
+            if ($name !== $keep && $name !== $keep . ':latest') self::unload($name);
+        }
     }
 
     /** Unloads one model from Ollama (frees GPU / RAM; the next call that needs it loads it again). */
