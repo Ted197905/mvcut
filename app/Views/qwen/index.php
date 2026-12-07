@@ -204,6 +204,7 @@ main.wide.settings.qwen { max-width: 860px; }
         if (!ans.stats.includes('토큰')) { ans.stats = '다시 연결하는 중... ' + Math.round((Date.now() - t0) / 1000) + '초'; paint(); }
         await new Promise((ok) => setTimeout(ok, 2000));
       }
+      if (!ans.stats.includes('토큰')) ans.stats = '중지됨';   // ended without Ollama's last line: stopped from another page or tab
     } catch (err) {
       ans.stats = err.name === 'AbortError' ? '중지함' : '오류: ' + err.message;
     }

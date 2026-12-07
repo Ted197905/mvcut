@@ -22,6 +22,9 @@ class Qwen extends BaseController
                     'defaults' => ['temperature' => 1.0, 'top_p' => 0.95, 'top_k' => 20, 'min_p' => 0.0, 'repeat_penalty' => 1.0, 'num_ctx' => 8192]],
         'gemma' => ['model' => 'gemma4-ko', 'title' => 'Gemma4', 'desc' => 'Gemma 4 26B-A4B 무검열판(huihui abliterated)',
                     'note' => 'Google 권장 샘플링 값(temperature 1.0, top_p 0.95, top_k 64)과 한국어 전용 시스템 프롬프트가 기본으로 들어 있습니다.',
+                    // num_gpu: left to Ollama (31/31 layers) the 10 GB card fills up (9.9 GB with Windows' 2 GB) and no answer comes
+                    // in a minute; 8 layers keep it at 6.8 GB and 4-8 tok/s (measured 2026-12-07, three runs each)
+                    'num_gpu' => 8,
                     'defaults' => ['temperature' => 1.0, 'top_p' => 0.95, 'top_k' => 64, 'min_p' => 0.0, 'repeat_penalty' => 1.0, 'num_ctx' => 8192]],
     ];
     private const CTX = [4096, 8192, 16384, 32768];
@@ -129,6 +132,7 @@ class Qwen extends BaseController
                           'num_ctx' => in_array($ctx, self::CTX, true) ? $ctx : $def['num_ctx']],
         ];
         if (array_key_exists('think', $in)) $payload['think'] = (bool) $in['think'];
+        if (isset($this->m()['num_gpu'])) $payload['options']['num_gpu'] = $this->m()['num_gpu'];
 
         // the question comes first: the automatic work (collector, judge, translate, drafts ...) waits from now until
         // five minutes after the answer, and the models it had loaded leave the memory for this one
