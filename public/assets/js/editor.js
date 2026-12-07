@@ -936,7 +936,13 @@
   function styleOf(src) {
     const o = {}; STYLE_KEYS.forEach(k => o[k] = src[k]); return o;
   }
-  const isFx = (c) => !!c && c.kind === 'fx';
+  // an item is text unless it has a kind: 'fx' (an effect on the picture under it) or 'asset' (an uploaded picture / clip)
+  const isFx = (c) => !!c && !!c.kind;            // anything that is not text
+  const isEffect = (c) => !!c && c.kind === 'fx';
+  const isAsset = (c) => !!c && c.kind === 'asset';
+  const ASSETS = new Map((D.assets || []).map((a) => [a.id, a]));
+  const assetName = (c) => (ASSETS.get(c.a) || {}).name || '(삭제된 에셋)';
+  const itemLabel = (c) => isEffect(c) ? (EFFECTS[c.fx] || c.fx) : assetName(c);
   /**
    * What the design panel edits: the selected text, or - with nothing selected -
    * the layer's defaults. Null when an effect is selected.
@@ -1013,8 +1019,224 @@
         span.style.textShadow = '0 0 ' + g + 'px ' + c + ', 0 0 ' + (g / 2) + 'px ' + c; }
       if (tpl.box) { span.style.background = tpl.box; span.style.padding = Math.max(2, v.size * scale * 0.18) + 'px ' + Math.max(3, v.size * scale * 0.3) + 'px'; }
     });
+    renderAssets(t, canPick, tab);
     syncSubFields(); renderCueTrack();
   }
+  /* ---------- assets on layers ---------- */
+  let pickSpot = false, trackBusy = false;   // picking the spot an asset follows / the analysis running
+  const assetEls = [];
+  for (let i = 0; i < MAX_LAYERS; i++) {
+    const el = document.createElement('div'); el.className = 'assetel'; el.hidden = true; el.dataset.layer = i;
+    $('assetPreviews').appendChild(el); assetEls.push(el);
+  }
+  /** Where the asset's centre is at t, in frame px from the corner of the visible (cropped) frame. */
+  function assetPos(c, t) {
+    const tr = c.track;
+    if (!tr || !tr.pts || tr.pts.length < 2) return { x: c.x, y: c.y };
+    const pts = tr.pts, dt = t - c.start, b = wmBox();
+    let lo = 0, hi = pts.length - 1;
+    if (dt <= pts[0][0]) hi = 0; else if (dt >= pts[hi][0]) lo = hi;
+    else { while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (pts[mid][0] <= dt) lo = mid; else hi = mid; } }
+    const a = pts[lo], z = pts[hi], u = z[0] > a[0] ? clamp((dt - a[0]) / (z[0] - a[0]), 0, 1) : 0;
+    return { x: a[1] + (z[1] - a[1]) * u - b.x + tr.ox, y: a[2] + (z[2] - a[2]) * u - b.y + tr.oy };
+  }
+  function renderAssets(t, canPick, tab) {
+    assetEls.forEach((el, i) => {
+      const sub = state.subtitles[i];
+      const c = sub ? sub.cues.find(k => isAsset(k) && t >= k.start && t <= k.end) : null;
+      const a = c ? ASSETS.get(c.a) : null;
+      el.hidden = !a;
+      const old = el.querySelector('video');
+      if (!a) { if (old && !old.paused) old.pause(); return; }
+      el.dataset.ci = sub.cues.indexOf(c);
+      if (el.dataset.a !== String(a.id)) {
+        el.innerHTML = '';
+        const m = document.createElement(a.kind === 'video' ? 'video' : 'img');
+        if (a.kind === 'video') { m.muted = true; m.loop = true; m.playsInline = true; m.preload = 'auto'; }
+        m.draggable = false; m.src = a.url;
+        el.appendChild(m);
+        const h = document.createElement('i'); h.className = 'rs'; h.title = '크기'; el.appendChild(h);
+        el.dataset.a = a.id;
+      }
+      const p = assetPos(c, t), b = wmBox(), hgt = c.w * a.height / Math.max(1, a.width);
+      el.style.left = (b.x + p.x - c.w / 2) * scale + 'px';
+      el.style.top = (b.y + p.y - hgt / 2) * scale + 'px';
+      el.style.width = c.w * scale + 'px'; el.style.height = hgt * scale + 'px';
+      el.style.opacity = c.opacity;
+      el.style.mixBlendMode = c.blend === 'screen' ? 'screen' : c.blend === 'add' ? 'plus-lighter' : '';
+      el.style.zIndex = 10 + i;
+      el.style.pointerEvents = canPick && !pickSpot ? 'auto' : 'none';
+      el.classList.toggle('sel', tab === 'subtitle' && i === state.subLayer && sub.cues[state.subCue] === c);
+      const v = el.firstChild;
+      if (a.kind === 'video' && a.duration > 0) {
+        // the clip runs from the item's start and loops; while playing it runs by itself and is only pulled back when it drifts
+        const want = (t - c.start) % a.duration;
+        if (playing) { if (v.paused) v.play().catch(() => {}); if (Math.abs(v.currentTime - want) > 0.35) v.currentTime = want; }
+        else { if (!v.paused) v.pause(); if (Math.abs(v.currentTime - want) > 0.04) v.currentTime = want; }
+      }
+    });
+  }
+  // an asset on screen is dragged to place it (pinned to a spot: the drag changes how far from the spot it sits),
+  // its corner handle sizes it
+  assetEls.forEach((el) => el.addEventListener('pointerdown', (e) => {
+    const li = +el.dataset.layer, ci = +el.dataset.ci, sub = state.subtitles[li], c = sub && sub.cues[ci];
+    const tab = activeTab();
+    if (!isAsset(c) || e.button !== 0 || tab === 'screen' || tab === 'watermark' || pickSpot) return;
+    e.preventDefault(); e.stopPropagation(); pause();
+    if (state.subLayer !== li || state.subCue !== ci || tab !== 'subtitle') selectCue(li, ci);
+    commit();
+    const sx = e.clientX, sy = e.clientY, size = e.target.classList.contains('rs');
+    const o = c.track ? { x: c.track.ox, y: c.track.oy } : { x: c.x, y: c.y }, w0 = c.w, b = wmBox();
+    const move = (ev) => {
+      const dx = (ev.clientX - sx) / scale, dy = (ev.clientY - sy) / scale;
+      if (size) c.w = Math.round(clamp(w0 + dx * 2, 8, b.w * 4));
+      else if (c.track) { c.track.ox = Math.round(o.x + dx); c.track.oy = Math.round(o.y + dy); }
+      else { c.x = Math.round(o.x + dx); c.y = Math.round(o.y + dy); }
+      renderSubs();
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  }));
+  function syncAssetFields(c) {
+    const on = isAsset(c);
+    $('assetSel').hidden = !on;
+    if (!on) return;
+    const b = wmBox();
+    $('assetName').textContent = assetName(c);
+    if (document.activeElement !== $('assetW')) $('assetW').value = Math.round(c.w / b.w * 100);
+    if (document.activeElement !== $('assetOp')) $('assetOp').value = Math.round(c.opacity * 100);
+    $('assetBlend').value = c.blend;
+    $('btnAssetUntrack').hidden = !c.track;
+    $('btnAssetTrack').textContent = pickSpot ? '취소' : (c.track ? '스팟 다시 찍기' : '스팟 찍어 따라가기');
+    if (!pickSpot && !trackBusy) $('assetTrackHint').textContent = c.track ? '찍은 지점을 따라 움직입니다. 끌면 지점에서 떨어진 거리가 바뀝니다.' : '';
+  }
+  const curAsset = () => { const sub = curSub(), c = sub && sub.cues[state.subCue]; return isAsset(c) ? c : null; };
+  $('assetW').addEventListener('input', (e) => { const c = curAsset(); if (!c) return; c.w = Math.round(clamp(+e.target.value || 10, 2, 400) / 100 * wmBox().w); renderSubs(); });
+  $('assetOp').addEventListener('input', (e) => { const c = curAsset(); if (!c) return; c.opacity = clamp((+e.target.value || 100) / 100, 0.05, 1); renderSubs(); });
+  $('assetBlend').addEventListener('change', (e) => { const c = curAsset(); if (!c) return; commit(); c.blend = e.target.value; renderSubs(); });
+
+  // the library: tiles to put on a layer at the playhead, upload, delete
+  function renderAssetGrid() {
+    const box = $('assetGrid'); box.innerHTML = '';
+    if (!ASSETS.size) { box.innerHTML = '<p class="hint">올린 에셋이 없습니다. png, gif, mp4 같은 효과 파일을 올려 레이어에 얹을 수 있습니다.</p>'; return; }
+    [...ASSETS.values()].sort((a, b) => b.id - a.id).forEach((a) => {
+      const el = document.createElement('button'); el.type = 'button'; el.className = 'asset-tile'; el.dataset.id = a.id;
+      el.title = a.name + ' · ' + a.width + 'x' + a.height + (a.duration ? ' · ' + a.duration.toFixed(1) + '초' : '');
+      el.innerHTML = '<img src="' + a.thumb + '" alt="" loading="lazy"><span class="k">' + ({ image: 'IMG', gif: 'GIF', video: 'MP4' }[a.kind] || '') + '</span><span class="x" title="삭제">&#x2715;</span>';
+      box.appendChild(el);
+    });
+  }
+  $('assetGrid').addEventListener('click', async (e) => {
+    const tile = e.target.closest('.asset-tile'); if (!tile) return;
+    const id = +tile.dataset.id, a = ASSETS.get(id);
+    if (e.target.classList.contains('x')) {
+      const used = state.subtitles.some(s => s.cues.some(c => isAsset(c) && c.a === id));
+      if (!confirm('에셋 "' + a.name + '"을 지웁니다.' + (used ? ' 이 편집에 쓰인 것도 함께 빠집니다.' : ''))) return;
+      const csrf = MV.csrf(), body = new FormData(); if (csrf) body.append(csrf.name, csrf.hash);
+      const res = await fetch(D.assetsUrl + '/' + id + '/delete', { method: 'POST', body, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+      if (!res.ok) { flash('지우지 못했습니다.'); return; }
+      ASSETS.delete(id);
+      state.subtitles.forEach(s => { s.cues = s.cues.filter(c => !(isAsset(c) && c.a === id)); });
+      state.subCue = -1; renderAssetGrid(); renderSubs(); renderCueTrack(true);
+      return;
+    }
+    placeItem({ asset: id });
+  });
+  $('assetFile').addEventListener('change', async (e) => {
+    const files = [...e.target.files]; e.target.value = '';
+    for (const f of files) {
+      $('assetStatus').textContent = '올리는 중: ' + f.name;
+      const csrf = MV.csrf(), body = new FormData(); body.append('file', f); if (csrf) body.append(csrf.name, csrf.hash);
+      try {
+        const res = await fetch(D.assetsUrl, { method: 'POST', body, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+        let j = {}; try { j = await res.json(); } catch (err) {}
+        if (MV.expired(res.status, j)) return;
+        if (!res.ok || !j.ok) throw new Error(j.error || MV.httpError(res.status));
+        ASSETS.set(j.item.id, j.item); renderAssetGrid();
+        $('assetStatus').textContent = '';
+      } catch (err) { $('assetStatus').textContent = f.name + ': ' + err.message; }
+    }
+  });
+  renderAssetGrid();
+
+  /* a spot on the picture, followed through the clip under it: the asset is pinned to it */
+  // frame px (rotated, uncropped) <-> fractions of a clip's own stored frame. The other videos of the track are fitted
+  // inside this video's frame with bars, then everything is turned and mirrored together.
+  function fitOf(m) {
+    const o = pool.get(m);
+    if (m === D.id || !o || !o.width || !o.height) return { k: 1, ox: 0, oy: 0, w: D.width, h: D.height };
+    const k = Math.min(D.width / o.width, D.height / o.height);
+    return { k, ox: (D.width - o.width * k) / 2, oy: (D.height - o.height * k) / 2, w: o.width, h: o.height };
+  }
+  function toRaw(X, Y, m) {
+    let U = X / SW(), V = Y / SH(), u, v; const t = state.transform;
+    if (t.flipH) U = 1 - U; if (t.flipV) V = 1 - V;
+    if (t.rotate === 90) { u = V; v = 1 - U; } else if (t.rotate === 180) { u = 1 - U; v = 1 - V; } else if (t.rotate === 270) { u = 1 - V; v = U; } else { u = U; v = V; }
+    const f = fitOf(m);
+    return { u: (u * D.width - f.ox) / (f.w * f.k), v: (v * D.height - f.oy) / (f.h * f.k) };
+  }
+  function fromRaw(u2, v2, m) {
+    const f = fitOf(m), t = state.transform;
+    const u = (f.ox + u2 * f.w * f.k) / D.width, v = (f.oy + v2 * f.h * f.k) / D.height;
+    let U, V;
+    if (t.rotate === 90) { U = 1 - v; V = u; } else if (t.rotate === 180) { U = 1 - u; V = 1 - v; } else if (t.rotate === 270) { U = v; V = 1 - u; } else { U = u; V = v; }
+    if (t.flipH) U = 1 - U; if (t.flipV) V = 1 - V;
+    return { x: U * SW(), y: V * SH() };
+  }
+  function setPickSpot(on) {
+    pickSpot = on; stage.classList.toggle('pickspot', on);
+    $('assetTrackHint').textContent = on ? '따라갈 지점을 미리보기에서 클릭하세요. 지금 보이는 프레임이 기준입니다.' : '';
+    renderSubs();
+  }
+  $('btnAssetTrack').addEventListener('click', () => {
+    const c = curAsset(); if (!c || trackBusy) return;
+    if (!pickSpot && (playhead < c.start || playhead > c.end)) { pause(); seek(c.start); }
+    setPickSpot(!pickSpot);
+  });
+  $('btnAssetUntrack').addEventListener('click', () => {
+    const c = curAsset(); if (!c || !c.track) return;
+    commit();
+    const p = assetPos(c, playhead >= c.start && playhead <= c.end ? playhead : c.start);
+    c.x = Math.round(p.x); c.y = Math.round(p.y); delete c.track;   // it stays where it is now
+    renderSubs(); renderCueTrack(true);
+  });
+  stage.addEventListener('click', async (e) => {
+    if (!pickSpot) return;
+    e.preventDefault(); e.stopPropagation();
+    const c = curAsset(); setPickSpot(false);
+    if (!c) return;
+    pause();
+    const r = stage.getBoundingClientRect(), X = (e.clientX - r.left) / scale, Y = (e.clientY - r.top) / scale;
+    const at = clamp(playhead, c.start, c.end), loc = locate(at), clip = loc.c;
+    // the part of the item that lies on this clip is followed; beyond it the asset stays at the last place
+    const from = clip.s + Math.max(0, c.start - clip.start), to = Math.min(clip.e, clip.s + (c.end - clip.start));
+    const raw = toRaw(X, Y, clip.m);
+    if (raw.u < 0 || raw.u > 1 || raw.v < 0 || raw.v > 1) { flash('영상 바깥입니다. 영상 안의 지점을 클릭하세요.'); return; }
+    trackBusy = true; $('btnAssetTrack').disabled = true; $('assetTrackHint').textContent = '영상을 분석하는 중...';
+    const csrf = MV.csrf();
+    try {
+      const res = await fetch(D.trackUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': csrf ? csrf.hash : '' },
+        body: JSON.stringify({ m: clip.m, x: raw.u, y: raw.v, at: loc.t, from, to }) });
+      let j = {}; try { j = await res.json(); } catch (err) {}
+      if (MV.expired(res.status, j)) return;
+      if (!res.ok || !j.ok) throw new Error(j.error || MV.httpError(res.status));
+      const pts = []; let lost = 0, prev = -1;
+      j.pts.forEach((q) => {
+        const dt = round3(clip.start + (q[0] - clip.s) - c.start);
+        if (dt <= prev) return;
+        const xy = fromRaw(q[1], q[2], clip.m);
+        pts.push([dt, Math.round(xy.x), Math.round(xy.y)]); prev = dt; if (!q[3]) lost++;
+      });
+      if (pts.length < 2) throw new Error('추적 결과가 없습니다.');
+      commit();
+      c.track = { pts, ox: 0, oy: 0 };   // the asset sits on the spot; drag it to offset
+      trackBusy = false;
+      $('assetTrackHint').textContent = '';
+      flash('지점을 ' + pts.length + '프레임 따라갔습니다.' + (lost > pts.length * 0.2 ? ' 놓친 구간이 많습니다: 무늬가 뚜렷한 곳을 찍으면 잘 따라갑니다.' : ''));
+      renderSubs(); renderCueTrack(true);
+    } catch (err) { $('assetTrackHint').textContent = '실패: ' + err.message; }
+    trackBusy = false; $('btnAssetTrack').disabled = false; syncSubFields();
+  }, true);
   let layerSig = '';
   function renderLayerTabs() {
     const sig = state.subtitles.length + ':' + state.subLayer;
@@ -1036,8 +1258,9 @@
     const sub = curSub(); if (!sub) return;
     const c = sub.cues[state.subCue], fx = isFx(c);
     $('subBody').hidden = fx;
-    $('fxSel').hidden = !fx;
-    if (fx) $('fxType').value = c.fx;
+    $('fxSel').hidden = !isEffect(c);
+    if (isEffect(c)) $('fxType').value = c.fx;
+    syncAssetFields(c);
     if (!fx) {
       const st = styleTarget();
       $('styleScope').textContent = st === sub ? '새 텍스트 기본값' : '선택한 텍스트';
@@ -1054,7 +1277,7 @@
     sub.cues.forEach((c, i) => {
       const el = document.createElement('div');
       el.className = 'cueitem' + (i === state.subCue ? ' selected' : '') + (isFx(c) ? ' fx' : '');
-      el.innerHTML = `<span class="t">${tc(c.start, false)}</span><span class="x2">${isFx(c) ? '<b class="fxtag">효과</b> ' + escHtml(EFFECTS[c.fx] || c.fx) : escHtml(c.text)}</span><span class="x" title="삭제">&#x2715;</span>`;
+      el.innerHTML = `<span class="t">${tc(c.start, false)}</span><span class="x2">${isFx(c) ? '<b class="fxtag">' + (isAsset(c) ? '에셋' : '효과') + '</b> ' + escHtml(itemLabel(c)) : escHtml(c.text)}</span><span class="x" title="삭제">&#x2715;</span>`;
       el.addEventListener('click', (e) => {
         if (e.target.classList.contains('x')) { removeCue(state.subLayer, i); return; }
         selectCue(state.subLayer, i); pause(); seek(c.start);
@@ -1079,7 +1302,7 @@
   let cueSig = '';
   // rebuilding runs on every frame through renderSubs(), so skip it when nothing moved
   function renderCueTrack(force) {
-    const sig = JSON.stringify([state.subtitles.map(s => s.cues.map(c => [c.start, c.end, c.text, c.fx, !!c.style])),
+    const sig = JSON.stringify([state.subtitles.map(s => s.cues.map(c => [c.start, c.end, c.text, c.fx, c.a, !!c.track, !!c.style])),
                                 state.subLayer, state.subCue, Math.round(trackWidth())]);
     if (!force && sig === cueSig) return;
     cueSig = sig;
@@ -1096,12 +1319,12 @@
       const layer = tr.lastChild; layer.innerHTML = '';
       sub.cues.forEach((c, ci) => {
         const el = document.createElement('div');
-        el.className = 'cue' + (isFx(c) ? ' fx' : '') + (li === state.subLayer && ci === state.subCue ? ' selected' : '');
+        el.className = 'cue' + (isFx(c) ? ' fx' : '') + (isAsset(c) ? ' asset' : '') + (li === state.subLayer && ci === state.subCue ? ' selected' : '');
         el.style.left = xOf(c.start) + 'px';
         el.style.width = Math.max(4, xOf(c.end) - xOf(c.start)) + 'px';
         el.dataset.i = ci;
         el.innerHTML = '<span></span><i data-h="s"></i><i data-h="e"></i>';
-        el.firstChild.textContent = isFx(c) ? '✨ ' + (EFFECTS[c.fx] || c.fx) : c.text;
+        el.firstChild.textContent = isAsset(c) ? '▣ ' + itemLabel(c) + (c.track ? ' · 추적' : '') : isFx(c) ? '✨ ' + itemLabel(c) : c.text;
         layer.appendChild(el);
       });
     });
@@ -1149,11 +1372,18 @@
     const at = clamp(t, 0, Math.max(0, DUR - MIN_CUE));
     const hit = sub.cues.findIndex(c => at >= c.start && at <= c.end);
     if (hit >= 0) { if (!fx) selectCue(li, hit); return false; }   // the spot is taken: just select what is there
-    let end = Math.min(DUR, at + (fx ? 1 : 2));
+    const asset = fx && fx.asset ? ASSETS.get(fx.asset) : null;
+    if (fx && fx.asset && !asset) return false;
+    // a clip runs once through by default (it loops when the block is stretched), a picture stays 3 seconds
+    let end = Math.min(DUR, at + (asset ? (asset.kind === 'image' ? 3 : clamp(asset.duration || 3, 0.5, 30)) : fx ? 1 : 2));
     sub.cues.forEach(c => { if (c.start > at && c.start < end) end = c.start; });
     if (end - at < MIN_CUE) { flash('넣을 자리가 좁습니다.'); return false; }
     if (!noCommit) commit();
-    const cue = fx ? { kind: 'fx', fx, start: round3(at), end: round3(end) }
+    const box = wmBox();
+    const cue = asset ? { kind: 'asset', a: asset.id, start: round3(at), end: round3(end), x: Math.round(box.w / 2), y: Math.round(box.h / 2),
+                          w: Math.round(Math.min(box.w * 0.5, box.h * 0.5 * asset.width / Math.max(1, asset.height))), opacity: 1,
+                          blend: asset.kind === 'video' ? 'screen' : 'normal' }   // an effect clip is usually shot on black
+              : fx ? { kind: 'fx', fx, start: round3(at), end: round3(end) }
                    : { start: round3(at), end: round3(end), text: '텍스트', style: newTextStyle(sub) };
     sub.cues.push(cue);
     sub.cues.sort((a, b) => a.start - b.start);
@@ -1253,7 +1483,7 @@
   $('btnCueAdd').addEventListener('click', () => placeItem());
   $('fxPick').addEventListener('click', (e) => { const b = e.target.closest('button[data-fx]'); if (b) placeItem(b.dataset.fx); });
   $('fxType').addEventListener('change', (e) => {
-    const sub = curSub(), c = sub && sub.cues[state.subCue]; if (!isFx(c)) return;
+    const sub = curSub(), c = sub && sub.cues[state.subCue]; if (!isEffect(c)) return;
     commit(); c.fx = e.target.value; renderSubs(); renderCueTrack(true);
   });
   /* auto subtitles: the server transcribes (two engines) and translates; the Korean lines land in this layer */
@@ -1545,7 +1775,7 @@
     state.subtitles.forEach(sub => {
       if (!sub) return;
       Object.assign(sub, fp(sub));
-      sub.cues.forEach(c => { if (c.style) Object.assign(c.style, fp(c.style)); });
+      sub.cues.forEach(c => { if (c.style) Object.assign(c.style, fp(c.style)); if (c.kind === 'asset') { Object.assign(c, fp(c)); delete c.track; } });
     });
   }
   function turnBy(d) {

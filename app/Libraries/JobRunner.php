@@ -1160,9 +1160,57 @@ class JobRunner
         [$frameW, $frameH] = self::frameSize($p, $srcMeta);
         $fw = (int) ($p['crop']['w'] ?? $frameW); $fh = (int) ($p['crop']['h'] ?? $frameH);
         $si = 0;
+        $assetIn = [];   // extra ffmpeg inputs: the asset files, after the videos and the music
+        $assetModel = null;
         foreach ($p['subtitles'] ?? [] as $li => $sub) {
             foreach ($sub['cues'] as $ci => $cue) {
                 $span = [$this->timelinePos($p, $cue['start']), $this->timelinePos($p, $cue['end'])];
+                if (($cue['kind'] ?? '') === 'asset') {
+                    $assetModel ??= new \App\Models\AssetModel();
+                    $row  = $assetModel->find((int) $cue['a']);
+                    $path = $row ? \App\Models\AssetModel::path($row) : '';
+                    if (! $row || ! is_file($path) || $span[1] - $span[0] < 0.05) continue;
+                    // a picture is held, a gif or a clip is looped, for as long as the item runs
+                    $opt = match ($row['kind']) { 'video' => ['-stream_loop', '-1'], 'gif' => ['-ignore_loop', '0'], default => ['-loop', '1'] };
+                    $in  = count($inputs) + ($bgm !== null ? 1 : 0) + count($assetIn);
+                    $assetIn[] = array_merge($opt, ['-i', $path]);
+                    $aw = max(2, (int) $cue['w']);
+                    $ah = max(2, (int) round($aw * (int) $row['height'] / max(1, (int) $row['width'])));
+                    $f[] = sprintf('[%d:v]trim=duration=%.3f,setpts=PTS-STARTPTS+%.3f/TB,scale=%d:%d,format=rgba%s[as%d]', $in, $span[1] - $span[0],
+                                   $span[0], $aw, $ah, $cue['opacity'] < 1 ? sprintf(',colorchannelmixer=aa=%.2f', $cue['opacity']) : '', $si);
+                    $ax = (int) $cue['x'] - intdiv($aw, 2); $ay = (int) $cue['y'] - intdiv($ah, 2);
+                    $base = $label;
+                    if (! empty($cue['track']['pts'])) {
+                        // pinned to a tracked spot: the place changes frame by frame through overlay's x / y commands.
+                        // The points are on the uncropped frame, the overlay on the cropped one
+                        $t = $cue['track']; $lines = []; $last = null;
+                        foreach ($t['pts'] as $q) {
+                            $x = (int) $q[1] - $ox + (int) $t['ox'] - intdiv($aw, 2); $y = (int) $q[2] - $oy + (int) $t['oy'] - intdiv($ah, 2);
+                            if ($last === null) { $ax = $x; $ay = $y; }
+                            if ($last !== [$x, $y]) $lines[] = sprintf('%.3f overlay@as%d x %d, overlay@as%d y %d;', $this->timelinePos($p, min($cue['end'], $cue['start'] + (float) $q[0])), $si, $x, $si, $y);
+                            $last = [$x, $y];
+                        }
+                        $cmd = rtrim(dirname($out), '/') . sprintf('/asset%d_%d.cmd', $li, $ci);
+                        if ($lines && @file_put_contents($cmd, implode("\n", $lines) . "\n") !== false) {
+                            $f[] = sprintf("[%s]sendcmd=f='%s'[sc%d]", $label, str_replace(['\\', ':', "'"], ['\\\\', '\\:', "\\'"], $cmd), $si);
+                            $base = 'sc' . $si;
+                        }
+                    }
+                    $on = sprintf("enable='between(t,%.3f,%.3f)'", $span[0], $span[1]);
+                    if ($cue['blend'] === 'normal') {
+                        $f[] = sprintf('[%s][as%d]overlay@as%d=x=%d:y=%d:%s[vs%d]', $base, $si, $si, $ax, $ay, $on, $si);
+                    } else {
+                        // screen / add: the asset on black the size of the frame, mixed in RGB (black changes nothing,
+                        // which is what an effect clip shot on black needs)
+                        $f[] = sprintf('[%s]split[am%d][an%d]', $base, $si, $si);
+                        $f[] = sprintf('[an%d]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill[ak%d]', $si, $si);
+                        $f[] = sprintf('[ak%d][as%d]overlay@as%d=x=%d:y=%d:%s,format=gbrp[ao%d]', $si, $si, $si, $ax, $ay, $on, $si);
+                        $f[] = sprintf('[am%d]format=gbrp[ar%d]', $si, $si);
+                        $f[] = sprintf('[ar%d][ao%d]blend=all_mode=%s:%s[vs%d]', $si, $si, $cue['blend'] === 'add' ? 'addition' : 'screen', $on, $si);
+                    }
+                    $label = 'vs' . $si; $si++;
+                    continue;
+                }
                 if (($cue['kind'] ?? '') === 'fx') {
                     $fx = self::effectFilter($cue['fx'], $span[0], $span[1], $fw, $fh);
                     if ($fx === null) continue;
@@ -1236,6 +1284,7 @@ class JobRunner
         $args = [$bin, '-y', '-v', 'error', '-nostats', '-progress', 'pipe:1'];
         foreach ($inputs as $in) array_push($args, '-i', $in);
         if ($bgm !== null) array_push($args, '-stream_loop', '-1', '-i', $bgm);
+        foreach ($assetIn as $a) array_push($args, ...$a);
         array_push($args, '-filter_complex', implode(';', $f), '-map', '[vout]');
         if ($hasAudio) { $args[] = '-map'; $args[] = '[aout]'; } else { $args[] = '-an'; }
         if ($bgm !== null) $args[] = '-shortest';

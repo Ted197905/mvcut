@@ -48,6 +48,7 @@ $icons = [
       <div class="ed-stage" id="stage">
         <video id="video" src="<?= site_url('media/' . $item['id'] . '/proxy') ?>" preload="auto" playsinline <?= $item['has_thumb'] ? 'poster="' . site_url('media/' . $item['id'] . '/thumb') . '"' : '' ?>></video>
         <div class="fx-veil" id="fxVeil" hidden></div>
+        <div class="asset-previews" id="assetPreviews"></div>
         <div class="ed-overlay" id="overlay">
           <div class="rect crop" id="cropRect" hidden>
             <div class="rect-label">CROP</div>
@@ -263,6 +264,36 @@ $icons = [
               <?php endforeach ?>
             </select>
             <p class="hint">효과는 그 레이어보다 아래에 있는 영상과 텍스트 전체에 적용됩니다. 길이는 타임라인 블록의 양 끝을 끌어 바꿉니다.</p>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title">에셋 <span class="hint">누르면 재생 위치에 추가</span></div>
+          <div class="asset-grid" id="assetGrid"></div>
+          <div class="row2" style="margin-top:8px">
+            <label class="btn sm secondary" style="cursor:pointer" title="png, jpg, webp, gif, mp4, webm, mov (300MB까지)">+ 에셋 올리기<input type="file" id="assetFile" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov" multiple hidden></label>
+            <span class="hint" id="assetStatus"></span>
+          </div>
+          <div id="assetSel" hidden style="margin-top:10px">
+            <div class="field-lite"><label>선택한 에셋: <b id="assetName"></b></label></div>
+            <div class="row4">
+              <label>크기 (화면 너비 %)<input class="tc-off" type="number" id="assetW" min="2" max="400" step="1"></label>
+              <label>불투명도 %<input class="tc-off" type="number" id="assetOp" min="5" max="100" step="5"></label>
+            </div>
+            <div class="field-lite">
+              <label for="assetBlend">합성</label>
+              <select id="assetBlend">
+                <option value="normal">일반 (배경이 투명한 png, gif)</option>
+                <option value="screen">스크린 (검은 배경의 효과 영상)</option>
+                <option value="add">더하기 (빛 효과를 더 강하게)</option>
+              </select>
+            </div>
+            <div class="row2">
+              <button class="btn sm secondary" type="button" id="btnAssetTrack">스팟 찍어 따라가기</button>
+              <button class="btn sm ghost" type="button" id="btnAssetUntrack" hidden>추적 해제</button>
+            </div>
+            <p class="hint" id="assetTrackHint"></p>
+            <p class="hint">미리보기에서 끌어 옮기고 오른쪽 아래 손잡이로 크기를 바꿉니다. 영상과 gif는 블록 길이만큼 반복됩니다. 스팟을 찍으면 그 지점의 움직임을 분석해 에셋이 따라갑니다.</p>
           </div>
         </div>
 
@@ -553,6 +584,9 @@ window.EDITOR_DATA = <?= json_encode([
     'wmPreset' => $wmPreset,
     'wmPrefUrl'=> site_url('api/prefs/watermark'),
     'aiEnabled'=> (bool) $aiEnabled,
+    'assets'   => $assets ?? [],
+    'assetsUrl'=> site_url('api/assets'),
+    'trackUrl' => site_url('api/edit/' . $item['id'] . '/track'),
 ], JSON_UNESCAPED_SLASHES) ?>;
 </script>
 <script src="<?= asset_url('assets/js/app.js') ?>"></script>

@@ -98,6 +98,12 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->get('api/edit/(:num)/pool', 'Edit::pool/$1');
     $routes->post('api/edit/(:num)/autosub', 'Edit::autosub/$1');
     $routes->get('api/edit/(:num)/autosub/(:num)', 'Edit::autosubStatus/$1/$2');
+    $routes->post('api/edit/(:num)/track', 'Edit::track/$1');
+    $routes->get('api/assets', 'Assets::index');
+    $routes->post('api/assets', 'Assets::upload');
+    $routes->post('api/assets/(:num)/delete', 'Assets::delete/$1');
+    $routes->get('assets/(:num)/file', 'Assets::file/$1');
+    $routes->get('assets/(:num)/thumb', 'Assets::thumb/$1');
     $routes->post('api/prefs/watermark', 'Prefs::watermark');
     $routes->get('api/jobs/(:num)', 'Jobs::show/$1');
     $routes->get('api/jobs', 'Jobs::index');

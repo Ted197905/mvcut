@@ -318,3 +318,22 @@
 .trmark.on { background: var(--e-accent); border-color: #fff; opacity: 1; font-size: 10px; }
 #trSec.pulse { box-shadow: 0 0 0 2px var(--e-accent); border-radius: 8px; transition: box-shadow .3s; }
 @media (max-width: 900px) { .trmark { width: 26px; height: 26px; margin: -13px 0 0 -13px; line-height: 24px; } }
+
+/* ---------- assets: library tiles, and the pictures / clips laid over the preview ---------- */
+.asset-previews { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.assetel { position: absolute; cursor: move; touch-action: none; }
+.assetel img, .assetel video { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; user-select: none; }
+.assetel.sel { outline: 1px dashed rgba(255,255,255,.8); outline-offset: 2px; }
+.assetel .rs { display: none; position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 2px solid var(--e-accent, #0a84ff); cursor: nwse-resize; }
+.assetel.sel .rs { display: block; }
+.ed-stage.pickspot, .ed-stage.pickspot * { cursor: crosshair !important; }
+.asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; max-height: 216px; overflow-y: auto; }
+.asset-tile { position: relative; aspect-ratio: 1; padding: 0; border: 1px solid var(--e-line, rgba(255,255,255,.14)); border-radius: 8px; overflow: hidden; cursor: pointer;
+  background: repeating-conic-gradient(rgba(255,255,255,.07) 0% 25%, transparent 0% 50%) 50% / 14px 14px; }
+.asset-tile:hover { border-color: var(--e-accent, #0a84ff); }
+.asset-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.asset-tile .k { position: absolute; left: 3px; bottom: 3px; font-size: 9px; font-weight: 700; padding: 1px 4px; border-radius: 4px; background: rgba(0,0,0,.6); color: #fff; }
+.asset-tile .x { position: absolute; right: 2px; top: 2px; width: 18px; height: 18px; line-height: 18px; border-radius: 50%; font-size: 10px; background: rgba(0,0,0,.6); color: #fff; opacity: 0; }
+.asset-tile:hover .x { opacity: 1; }
+.cue.asset { background: rgba(48,209,88,.3); border-color: rgba(48,209,88,.6); }
+.cue.asset.selected { background: rgba(48,209,88,.6); border-color: #fff; }

@@ -23,7 +23,8 @@ namespace App\Libraries;
  *             keeps the face clicked at (x, y, at) in the middle of a moving window
  *   "clips":  [{"m","s","e","tr":{"t":TRANSITION,"d":sec}}]   tr = transition from the clip before (overlap)
  *   "subtitles": [{"template","font","size","color","anchor","x","y",
- *                  "cues":[{"start","end","text"} | {"kind":"fx","fx":EFFECT,"start","end"}]}]
+ *                  "cues":[{"start","end","text"} | {"kind":"fx","fx":EFFECT,"start","end"}
+ *                          | {"kind":"asset","a":id,"start","end","x","y","w","opacity","blend","track":{"pts","ox","oy"}}]}]
  *             up to 5 layers (text and effects share them; a higher layer is drawn over a lower one),
  *             times on the sequence clock
  *   "keepAudio": true
@@ -57,6 +58,8 @@ class EditParams
     ];
 
     public const MAX_LAYERS = 5;
+
+    public const BLENDS = ['normal', 'screen', 'add'];   // how an asset is laid over the picture
 
     /** Anchors shared by the watermark and the subtitles. */
     private const ANCHORS = ['nw', 'n', 'ne', 'w', 'c', 'e', 'sw', 's', 'se'];
@@ -273,6 +276,7 @@ class EditParams
 
         // layers: at most five, each a list of timed items - styled text, or an effect on the picture under it
         $subs = [];
+        $assets = null;   // the user's asset library, read when a layer first uses one
         foreach (array_slice((array) ($in['subtitles'] ?? []), 0, self::MAX_LAYERS) as $layer) {
             if (! is_array($layer)) continue;
             $cues = [];
@@ -283,6 +287,32 @@ class EditParams
                     $cs = max(0.0, min($dur, (float) ($c['start'] ?? 0)));
                     $ce = max(0.0, min($dur, (float) ($c['end'] ?? 0)));
                     if ($ce - $cs >= 0.05) $cues[] = ['kind' => 'fx', 'fx' => $fx, 'start' => round($cs, 3), 'end' => round($ce, 3)];
+                    continue;
+                }
+                // an asset from the user's library laid over the picture: centre x/y and width in frame px (like text,
+                // measured on the cropped frame). track: the spot it follows - pts [dt from the item's start, x, y] on
+                // the uncropped frame - and where the asset's centre sits from that spot (ox, oy)
+                if (($c['kind'] ?? '') === 'asset') {
+                    $assets ??= (new \App\Models\AssetModel())->mine((int) ($media['user_id'] ?? 0));
+                    $aid = (int) ($c['a'] ?? 0);
+                    $cs = max(0.0, min($dur, (float) ($c['start'] ?? 0)));
+                    $ce = max(0.0, min($dur, (float) ($c['end'] ?? 0)));
+                    if (! isset($assets[$aid]) || $ce - $cs < 0.05) continue;
+                    $big = 4 * max($W, $H);
+                    $px  = static fn ($v, $d) => (int) round(max(-$big, min($big, (float) ($v ?? $d))));
+                    $cue = ['kind' => 'asset', 'a' => $aid, 'start' => round($cs, 3), 'end' => round($ce, 3),
+                            'x' => $px($c['x'] ?? null, $W / 2), 'y' => $px($c['y'] ?? null, $H / 2),
+                            'w' => max(8, min($big, (int) round((float) ($c['w'] ?? $W / 4)))),
+                            'opacity' => round(max(0.05, min(1.0, (float) ($c['opacity'] ?? 1))), 2),
+                            'blend' => in_array($c['blend'] ?? '', self::BLENDS, true) ? $c['blend'] : 'normal'];
+                    if (! empty($c['track']['pts']) && is_array($c['track']['pts'])) {
+                        $pts = [];
+                        foreach (array_slice($c['track']['pts'], 0, 4000) as $q) {
+                            if (is_array($q) && count($q) >= 3) $pts[] = [round((float) $q[0], 3), $px($q[1], 0), $px($q[2], 0)];
+                        }
+                        if (count($pts) >= 2) $cue['track'] = ['pts' => $pts, 'ox' => $px($c['track']['ox'] ?? 0, 0), 'oy' => $px($c['track']['oy'] ?? 0, 0)];
+                    }
+                    $cues[] = $cue;
                     continue;
                 }
                 $text = trim(preg_replace('/[\r\t]+/u', ' ', (string) ($c['text'] ?? '')));
@@ -468,12 +498,14 @@ class EditParams
             };
             $own = count(array_filter($sub['cues'], static fn ($c) => ! empty($c['style'])));
             $fx = array_values(array_filter($sub['cues'], static fn ($c) => ($c['kind'] ?? '') === 'fx'));
-            $texts = count($sub['cues']) - count($fx);
+            $as = count(array_filter($sub['cues'], static fn ($c) => ($c['kind'] ?? '') === 'asset'));
+            $texts = count($sub['cues']) - count($fx) - $as;
             $parts = [];
             if ($texts) $parts[] = '텍스트 ' . $texts . '개 · ' . $tpl . ' · '
                      . \App\Libraries\Fonts::label($sub['font']) . ' ' . $sub['size'] . 'px · ' . $sub['color']
                      . ($own ? ' · 개별 스타일 ' . $own . '개' : '');
             if ($fx) $parts[] = '효과 ' . implode(', ', array_unique(array_map(static fn ($c) => self::EFFECTS[$c['fx']], $fx)));
+            if ($as) $parts[] = '에셋 ' . $as . '개';
             $lines[] = '레이어 ' . ($i + 1) . ': ' . implode(' · ', $parts);
         }
 

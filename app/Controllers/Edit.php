@@ -44,6 +44,7 @@ class Edit extends BaseController
             'aiEnabled' => (bool) session()->get('ai_enabled'),
             'fonts'    => \App\Libraries\Fonts::available(),
             'bgm'      => (new \App\Models\BgmModel())->ordered(),
+            'assets'   => array_map([\App\Controllers\Assets::class, 'item'], array_values((new \App\Models\AssetModel())->mine((int) session()->get('user_id')))),
         ]);
     }
 
@@ -120,6 +121,43 @@ class Edit extends BaseController
     }
 
     /** POST /api/edit/{id}  body: JSON edit params -> creates an 'edit' job. */
+    /**
+     * POST /api/edit/{id}/track  JSON {m, x, y, at, from, to}
+     * Follows the spot (x, y: fractions of video m's own frame, at: its time in that video) from `from` to `to`
+     * and answers {fps, pts: [[t, x, y, ok], ...]} in the same terms. The editor pins an asset to it.
+     */
+    public function track(int $id)
+    {
+        $userId = (int) session()->get('user_id');
+        $media  = new MediaModel();
+        $in     = $this->request->getJSON(true) ?: [];
+        $item   = $media->findOwned($id, $userId);
+        $src    = $item ? $media->findOwned((int) ($in['m'] ?? $id), $userId) : null;
+        if (! $src || $src['media_type'] !== 'video') return $this->response->setStatusCode(404)->setJSON(['error' => 'not found']);
+        $py = \App\Libraries\Ffmpeg::python();
+        if (! $py || ! is_file(ROOTPATH . 'bin/track_point.py')) return $this->response->setStatusCode(503)->setJSON(['error' => '추적 도구가 설치되어 있지 않습니다.']);
+        $dur  = (float) $src['duration'];
+        $from = max(0.0, min($dur, (float) ($in['from'] ?? 0)));
+        $to   = max($from, min($dur, (float) ($in['to'] ?? $dur)));
+        if ($to - $from > 120) return $this->response->setStatusCode(422)->setJSON(['error' => '추적은 2분까지입니다. 에셋 길이를 줄여 주세요.']);
+        if ($to - $from < 0.1) return $this->response->setStatusCode(422)->setJSON(['error' => '추적할 구간이 너무 짧습니다.']);
+        // the small preview copy is enough for a position, and quick to read
+        $dir  = MediaModel::dir($src);
+        $file = is_file($dir . '/proxy.mp4') ? $dir . '/proxy.mp4' : $dir . '/' . $src['filename'];
+        if (! is_file($file)) return $this->response->setStatusCode(404)->setJSON(['error' => '영상 파일이 없습니다.']);
+        session_write_close();
+        set_time_limit(180);
+        $num = static fn ($k, $lo, $hi) => (string) round(max($lo, min($hi, (float) ($in[$k] ?? 0))), 5);
+        $r = \App\Libraries\Ffmpeg::run([$py, ROOTPATH . 'bin/track_point.py', '--in', $file, '--x', $num('x', 0, 1), '--y', $num('y', 0, 1),
+            '--at', (string) round(max($from, min($to, (float) ($in['at'] ?? $from))), 4), '--from', (string) round($from, 4), '--to', (string) round($to, 4)],
+            170, ['PYTHONPATH' => rtrim(ROOTPATH, '/') . '/pylibs']);
+        $j = $r['code'] === 0 ? json_decode((string) $r['stdout'], true) : null;
+        if (! is_array($j) || empty($j['pts'])) {
+            return $this->response->setStatusCode(500)->setJSON(['error' => '추적에 실패했습니다: ' . mb_substr(trim((string) ($r['stderr'] ?? '')), -200)]);
+        }
+        return $this->response->setJSON(['ok' => true, 'fps' => $j['fps'], 'pts' => $j['pts']]);
+    }
+
     public function submit(int $id)
     {
         $userId = (int) session()->get('user_id');
