@@ -154,6 +154,10 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('', 'Fanfic::index');
         $routes->get('status', 'Fanfic::status');
         $routes->post('jobs', 'Fanfic::create');
+        $routes->get('config', 'Fanfic::config');
+        $routes->post('config', 'Fanfic::saveConfig');
+        $routes->post('seed', 'Fanfic::seed');
+        $routes->post('learn', 'Fanfic::learn');
         $routes->post('(:num)/save', 'Fanfic::save/$1');
         $routes->post('(:num)/draft', 'Fanfic::draft/$1');
         $routes->post('(:num)/redo', 'Fanfic::redo/$1');

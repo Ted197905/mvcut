@@ -21,6 +21,14 @@ main.wide.settings.fanfic { max-width: 980px; }
 .ff-btns .spacer { flex: 1; }
 .ff-count { font-size: 12px; color: var(--label2); font-variant-numeric: tabular-nums; }
 .ff-off { background: var(--red-tint); color: var(--red); border-radius: 12px; padding: 10px 14px; font-size: 14px; margin-bottom: 14px; }
+.ff-tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+.ff-tr h3 { font-size: 15px; margin: 0 0 8px; }
+.ff-tb { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ff-tb th { text-align: left; color: var(--label2); font-weight: 500; padding: 4px 6px; }
+.ff-tb td { padding: 5px 6px; box-shadow: inset 0 0.5px 0 var(--separator); }
+.ff-tb .up { color: var(--red); font-weight: 600; }
+.ff-sg { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto auto; gap: 6px; align-items: center; font-size: 14px; padding: 6px 0; box-shadow: inset 0 0.5px 0 var(--separator); }
+@media (max-width: 700px) { .ff-sg { grid-template-columns: 1fr 1fr; } .ff-sg span { grid-column: 1 / -1; } }
 .ff-rules { font-size: 13px; color: var(--label2); line-height: 1.6; margin: 0; padding-left: 18px; }
 @media (max-width: 700px) { .ff-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
@@ -32,14 +40,19 @@ main.wide.settings.fanfic { max-width: 980px; }
   <section class="set-card">
     <h2>새로 쓰기</h2>
     <form class="ff-form" id="ffForm">
-      <div class="two"><label>남자 주인공</label><select class="input" id="ffMember"><option value="any">돌아가며</option><?php foreach (Fanfic::MEMBERS as $k => $v): ?><option value="<?= $k ?>"><?= esc($v) ?></option><?php endforeach ?></select></div>
-      <div class="two"><label>장르</label><select class="input" id="ffTrope"><option value="any">돌아가며</option><?php foreach (Fanfic::TROPES as $k => $v): ?><option value="<?= $k ?>"><?= esc($v) ?></option><?php endforeach ?></select></div>
+      <div class="two"><label>남자 주인공</label><select class="input" id="ffMember"><option value="any">돌아가며</option><?php foreach ($members as $k => $v): ?><option value="<?= $k ?>"><?= esc($v) ?></option><?php endforeach ?></select></div>
+      <div class="two"><label>장르</label><select class="input" id="ffTrope"><option value="any">돌아가며</option><?php foreach ($tropes as $k => $v): ?><option value="<?= $k ?>"><?= esc($v) ?></option><?php endforeach ?></select></div>
       <div class="two"><label>형식</label><select class="input" id="ffForm2"><?php foreach (Fanfic::FORMS as $k => $v): ?><option value="<?= $k ?>"><?= esc($v) ?></option><?php endforeach ?></select></div>
       <div><label>모델</label><select class="input" id="ffModel"><?php foreach (Fanfic::MODELS as $k => $v): ?><option value="<?= $k ?>"><?= esc($v) ?></option><?php endforeach ?></select></div>
       <div><label>편수</label><select class="input" id="ffN"><option>1</option><option>2</option><option>3</option><option>5</option></select></div>
       <div class="wide"><label>출발 상황 (비우면 장르에 준비된 상황 중 하나)</label><input class="input" id="ffSeed" maxlength="300" placeholder="예: 비 오는 날 녹음실 앞, 우산이 하나뿐이다"></div>
       <div class="wide"><label>추가 지시</label><input class="input" id="ffNote" maxlength="500" placeholder="예: 여주는 방송 작가, 마지막은 그의 메시지 한 줄로"></div>
-      <div><button class="btn" type="submit">쓰기</button></div>
+      <div class="wide" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+        <button class="btn" type="submit">쓰기</button>
+        <label style="display:flex;gap:6px;align-items:center;font-size:14px;margin:0"><input type="checkbox" id="ffTrend"<?= ! empty($suggest['trend']) ? ' checked' : ' disabled' ?>> 트렌드 반영<?= empty($suggest['trend']) ? ' (정리된 트렌드가 아직 없음)' : '' ?></label>
+        <span style="flex:1"></span>
+        <a class="btn sm ghost" href="<?= site_url('fanfic/config') ?>">설정 편집 (그룹, 멤버, 장르, 상황, 문체)</a>
+      </div>
     </form>
     <details style="margin-top:12px"><summary class="muted small" style="cursor:pointer">지키는 선</summary>
       <ul class="ff-rules">
@@ -49,6 +62,48 @@ main.wide.settings.fanfic { max-width: 980px; }
         <li>초안으로 보내면 글 끝에 "※ 가상의 인물과 그룹으로 쓴 창작물입니다." 한 줄이 붙습니다.</li>
         <li>자동 검사는 낱말 기준이라 놓칠 수 있습니다. 게시 전에 한 번 읽어 주세요.</li>
       </ul>
+    </details>
+  </section>
+
+  <section class="set-card">
+    <details<?= $trends ? '' : ' open' ?>>
+      <summary><b>트렌드</b> <span class="muted small"><?= $trends ? '목록 읽은 때 ' . esc(\App\Libraries\XWatch::kst(strtotime($trends['at'] . ' UTC'), 'n/j H:i')) . ' · ' . array_sum($trends['counts']) . '건' : '아직 읽은 목록이 없습니다' ?><?= $asked ? ' · 다시 읽기 요청됨' : '' ?></span></summary>
+      <?php if (! $trendOn): ?><div class="ff-off" style="margin-top:10px">"팬픽 트렌드" 스위치가 꺼져 있어 목록을 읽지 않습니다.</div><?php endif ?>
+      <p class="muted small" style="margin:10px 0">팬픽 사이트(FanPlus)의 종합/월간/주간/실시간 베스트와 신작 목록, X의 팬픽 글(좋아요 100+), 커뮤니티 제목을 하루 2번 읽습니다. 저장하는 것은 제목, 작가가 쓴 한 줄 소개, 수치, 링크뿐이고 작품 본문은 읽지 않습니다. 모델에는 실존 인물 이름을 가린 제목과 소개만 넘겨 흐름을 정리하게 합니다.
+        <button class="btn sm ghost" type="button" id="ffLearn">지금 다시 읽기</button></p>
+      <?php if ($trends): ?>
+      <div class="ff-tr">
+        <div>
+          <h3>무엇을 읽는가 (제목과 소개의 소재)</h3>
+          <table class="ff-tb"><tr><th>소재</th><th>종합+월간</th><th>주간+실시간+신작</th><th>예</th></tr>
+          <?php foreach ($trends['motifs'] as $m): if ($m['base'] < 0.02 && $m['now'] < 0.02) continue; ?>
+            <tr><td><?= esc($m['label']) ?></td><td><?= round($m['base'] * 100) ?>%</td>
+              <td><?= round($m['now'] * 100) ?>%<?= $m['now'] - $m['base'] >= 0.03 ? ' <span class="up">+' . round(($m['now'] - $m['base']) * 100) . '</span>' : '' ?></td>
+              <td class="muted small"><?php foreach (array_slice($m['examples'], 0, 2) as $e): ?><a href="<?= esc($e['url']) ?>" target="_blank" rel="noopener noreferrer"><?= esc(mb_strimwidth($e['title'], 0, 28, '...')) ?></a> <?php endforeach ?></td></tr>
+          <?php endforeach ?></table>
+          <p class="muted small">제목 길이 중앙 <?= (int) $trends['titles']['len'] ?>자 · 문장/대사형 제목 <?= round($trends['titles']['quote'] * 100) ?>% · 베스트 작품의 화 수 중앙 <?= (int) $trends['titles']['episodes'] ?>화 · <?= esc(implode(', ', array_map(static fn ($k, $v) => $k . ' ' . $v, array_keys($trends['counts']), $trends['counts']))) ?></p>
+        </div>
+        <div>
+          <h3>모델이 정리한 흐름<?= ! empty($suggest['at']) ? ' <span class="muted small">' . esc(\App\Libraries\XWatch::kst(strtotime($suggest['at'] . ' UTC'), 'n/j H:i')) . ' · ' . (int) ($suggest['read'] ?? 0) . '작품</span>' : '' ?></h3>
+          <?php if (! empty($suggest['trend'])): ?><p style="white-space:pre-wrap;font-size:14px;line-height:1.6;margin:0 0 10px"><?= esc($suggest['trend']) ?></p>
+          <?php else: ?><p class="muted small">아직 없습니다. 목록을 읽은 뒤 모델 워커가 정리합니다 (몇 분).</p><?php endif ?>
+          <?php if (! empty($suggest['seeds'])): ?>
+            <h3>제안된 출발 상황 <span class="muted small">쓸 만한 것만 장르에 추가</span></h3>
+            <?php foreach ($suggest['seeds'] as $sd): ?>
+              <div class="ff-sg"><span><?= esc($sd['text']) ?></span>
+                <select class="input"><?php foreach ($tropes as $k => $v): ?><option value="<?= $k ?>"<?= $sd['trope'] === $k ? ' selected' : '' ?>><?= esc($v) ?></option><?php endforeach ?></select>
+                <button class="btn sm secondary" type="button" data-seed="<?= esc($sd['text']) ?>">추가</button>
+                <button class="btn sm ghost" type="button" data-use="<?= esc($sd['text']) ?>">이걸로 쓰기</button></div>
+            <?php endforeach ?>
+          <?php endif ?>
+        </div>
+      </div>
+      <details class="ff-note" style="margin-top:10px"><summary>주간 베스트 <?= count($trends['weekly']) ?> · X <?= count($trends['x']) ?> · 커뮤니티 <?= count($trends['community']) ?></summary>
+        <ol class="ff-rules"><?php foreach ($trends['weekly'] as $w): ?><li><a href="<?= esc($w['url']) ?>" target="_blank" rel="noopener noreferrer"><?= esc($w['title']) ?></a> · 조회 <?= number_format((int) $w['views']) ?> · <?= esc($w['summary']) ?></li><?php endforeach ?></ol>
+        <ul class="ff-rules"><?php foreach ($trends['x'] as $x): ?><li><a href="<?= esc($x['url']) ?>" target="_blank" rel="noopener noreferrer">X</a> · 조회 <?= number_format((int) $x['views']) ?> · <?= esc($x['text']) ?></li><?php endforeach ?>
+          <?php foreach ($trends['community'] as $c): ?><li><a href="<?= esc($c['url']) ?>" target="_blank" rel="noopener noreferrer"><?= esc($c['title']) ?></a></li><?php endforeach ?></ul>
+      </details>
+      <?php endif ?>
     </details>
   </section>
 
@@ -82,7 +137,7 @@ main.wide.settings.fanfic { max-width: 980px; }
   const card = (j) => {
     const done = j.status === 'done', sent = j.draft !== 0, ssul = j.form === 'ssul';
     const head = `<div class="ff-head"><span class="ck-badge ${j.cls}">${esc(j.label)}</span><b>${esc(j.member)}</b>
-      <span>${esc(j.trope)} · ${esc(j.formName)} · ${esc(j.model)}${j.parent ? ' · #' + j.parent + '의 다음 화' : ''} · ${esc(j.when)}</span>
+      <span>${esc(j.trope)} · ${esc(j.formName)} · ${esc(j.model)}${j.trend ? ' · 트렌드 반영' : ''}${j.parent ? ' · #' + j.parent + '의 다음 화' : ''} · ${esc(j.when)}</span>
       <span class="ck-badge warn" title="가상의 인물과 그룹으로 쓴 창작물">창작</span>${sent ? `<span class="ck-badge ok">${j.draft > 0 ? '초안 #' + j.draft : '초안으로 보내는 중'}</span>` : ''}</div>`;
     let body = '';
     if (j.status === 'queued' || j.status === 'running') body = `<p class="ff-wait">${j.status === 'running' ? '쓰는 중입니다...' : '차례를 기다립니다...'}${j.note ? ' (지시: ' + esc(j.note) + ')' : ''}</p>`;
@@ -153,11 +208,21 @@ main.wide.settings.fanfic { max-width: 980px; }
   document.getElementById('ffForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      const r = await post('/jobs', { member: val('ffMember'), trope: val('ffTrope'), form: val('ffForm2'), model: val('ffModel'), n: val('ffN'), seed: val('ffSeed'), note: val('ffNote') });
+      const r = await post('/jobs', { member: val('ffMember'), trope: val('ffTrope'), form: val('ffForm2'), model: val('ffModel'), n: val('ffN'), seed: val('ffSeed'), note: val('ffNote'), trend: document.getElementById('ffTrend').checked ? '1' : '0' });
       if (!r.ok) return toast(r.error || '실패했습니다.', true);
       toast(r.msg);
       for (const j of r.jobs) put(j, true);
     } catch (err) { toast('요청에 실패했습니다: ' + err.message, true); }
+  });
+
+  document.getElementById('ffLearn').addEventListener('click', async (e) => {
+    try { const r = await post('/learn', {}); toast(r.msg || r.error, !r.ok); e.target.disabled = true; } catch (err) { toast('요청에 실패했습니다: ' + err.message, true); }
+  });
+  document.addEventListener('click', async (e) => {
+    const a = e.target.closest('button[data-seed]'), u = e.target.closest('button[data-use]');
+    if (u) { document.getElementById('ffSeed').value = u.dataset.use; document.getElementById('ffTrope').value = u.parentElement.querySelector('select').value; document.getElementById('ffSeed').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    if (!a) return;
+    try { const r = await post('/seed', { trope: a.parentElement.querySelector('select').value, text: a.dataset.seed }); toast(r.msg || r.error, !r.ok); if (r.ok) a.disabled = true; } catch (err) { toast('요청에 실패했습니다: ' + err.message, true); }
   });
 
   setInterval(async () => {
