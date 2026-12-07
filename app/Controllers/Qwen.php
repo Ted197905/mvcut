@@ -5,7 +5,7 @@ namespace App\Controllers;
 use App\Libraries\Ops as O;
 
 /**
- * /qwen - admin only. A chat page for the local Qwen4 (Ollama model `qwen4-ko` = AtomicChat Qwen4-35B-A3B Uncensored
+ * /qwen and /gemma - admin only. Chat pages for the local models (MODELS). Qwen4 (Ollama model `qwen4-ko` = AtomicChat Qwen4-35B-A3B Uncensored
  * IQ3_S + the Korean settings of kangyou04/qwen4-local-ko-patch: its system message and sampling values).
  * The page keeps the conversation in the browser; POST /qwen/chat hands it to Ollama and passes the answer through
  * as it is written (NDJSON lines, one per token batch). Nothing but chat reaches the model from here: no tools,
@@ -13,11 +13,29 @@ use App\Libraries\Ops as O;
  */
 class Qwen extends BaseController
 {
-    public const MODEL  = 'qwen4-ko';
     /** ui-config.json of the patch (2026-12-06) */
     public const SYSTEM = '모든 답변과 추가 질문은 자연스러운 한국어로만 작성하세요. 중국어(한자)나 불필요한 영어를 섞지 마세요. 핵심을 간결하고 실용적으로 답하고, 확인되지 않은 사실은 추측하지 마세요.';
-    public const DEFAULTS = ['temperature' => 1.0, 'top_p' => 0.95, 'top_k' => 20, 'min_p' => 0.0, 'repeat_penalty' => 1.0, 'num_ctx' => 8192];
+    /** The chat pages, by first URL segment (/qwen, /gemma): each has its own Ollama model, defaults and saved conversation. */
+    public const MODELS = [
+        'qwen'  => ['model' => 'qwen4-ko', 'title' => 'Qwen4', 'desc' => 'Qwen4-35B-A3B 무검열판',
+                    'note' => '한자 혼입을 줄이는 출력층 LoRA(Multilingual Fix)를 합친 모델에 한국어 전용 시스템 프롬프트와 샘플링 값이 기본으로 들어 있습니다.',
+                    'defaults' => ['temperature' => 1.0, 'top_p' => 0.95, 'top_k' => 20, 'min_p' => 0.0, 'repeat_penalty' => 1.0, 'num_ctx' => 8192]],
+        'gemma' => ['model' => 'gemma4-ko', 'title' => 'Gemma4', 'desc' => 'Gemma 4 26B-A4B 무검열판(huihui abliterated)',
+                    'note' => 'Google 권장 샘플링 값(temperature 1.0, top_p 0.95, top_k 64)과 한국어 전용 시스템 프롬프트가 기본으로 들어 있습니다.',
+                    'defaults' => ['temperature' => 1.0, 'top_p' => 0.95, 'top_k' => 64, 'min_p' => 0.0, 'repeat_penalty' => 1.0, 'num_ctx' => 8192]],
+    ];
     private const CTX = [4096, 8192, 16384, 32768];
+
+    private function key(): string
+    {
+        $k = (string) $this->request->getUri()->getSegment(1);
+        return isset(self::MODELS[$k]) ? $k : 'qwen';
+    }
+
+    private function m(): array
+    {
+        return self::MODELS[$this->key()];
+    }
 
     private function url(): string
     {
@@ -35,20 +53,23 @@ class Qwen extends BaseController
     /** installed? what it can do (vision, thinking)? in memory now? what else is in memory? */
     private function info(): array
     {
-        $show = $this->api('/api/show', ['model' => self::MODEL]);
+        $model = $this->m()['model'];
+        $show = $this->api('/api/show', ['model' => $model]);
         $ps   = $this->api('/api/ps');
         $loaded = array_map(static fn ($m) => (string) $m['name'], $ps['models'] ?? []);
         return [
             'up' => $ps !== null, 'installed' => $show !== null && empty($show['error']),
             'caps' => $show['capabilities'] ?? [], 'quant' => $show['details']['quantization_level'] ?? '', 'params' => $show['details']['parameter_size'] ?? '',
-            'loaded' => in_array(self::MODEL, $loaded, true) || in_array(self::MODEL . ':latest', $loaded, true),
-            'others' => array_values(array_filter($loaded, static fn ($n) => ! str_starts_with($n, self::MODEL))),
+            'loaded' => in_array($model, $loaded, true) || in_array($model . ':latest', $loaded, true),
+            'others' => array_values(array_filter($loaded, static fn ($n) => ! str_starts_with($n, $model))),
         ];
     }
 
     public function index()
     {
-        return view('qwen/index', ['title' => 'Qwen4', 'info' => $this->info(), 'system' => self::SYSTEM, 'defaults' => self::DEFAULTS, 'ctx' => self::CTX, 'model' => self::MODEL]);
+        $m = $this->m();
+        return view('qwen/index', ['title' => $m['title'], 'info' => $this->info(), 'system' => self::SYSTEM, 'defaults' => $m['defaults'], 'ctx' => self::CTX,
+                                   'model' => $m['model'], 'key' => $this->key(), 'm' => $m]);
     }
 
     /** GET /qwen/state */
@@ -60,7 +81,7 @@ class Qwen extends BaseController
     /** POST /qwen/unload - the model leaves the GPU and RAM */
     public function unload()
     {
-        O::unload(self::MODEL);
+        O::unload($this->m()['model']);
         return $this->response->setJSON(['ok' => true]);
     }
 
@@ -95,13 +116,14 @@ class Qwen extends BaseController
         }
         if (! $msgs || end($msgs)['role'] !== 'user') return $this->response->setStatusCode(400)->setJSON(['error' => '보낼 내용이 없습니다.']);
         $o = (array) ($in['options'] ?? []);
-        $num = static fn (string $k, float $lo, float $hi) => max($lo, min($hi, (float) ($o[$k] ?? self::DEFAULTS[$k])));
-        $ctx = (int) ($o['num_ctx'] ?? self::DEFAULTS['num_ctx']);
+        $def = $this->m()['defaults'];
+        $num = static fn (string $k, float $lo, float $hi) => max($lo, min($hi, (float) ($o[$k] ?? $def[$k])));
+        $ctx = (int) ($o['num_ctx'] ?? $def['num_ctx']);
         $payload = [
-            'model' => self::MODEL, 'stream' => true, 'keep_alive' => '10m', 'messages' => $msgs,
+            'model' => $this->m()['model'], 'stream' => true, 'keep_alive' => '10m', 'messages' => $msgs,
             'options' => ['temperature' => $num('temperature', 0, 2), 'top_p' => $num('top_p', 0.05, 1), 'top_k' => (int) $num('top_k', 1, 200),
                           'min_p' => $num('min_p', 0, 1), 'repeat_penalty' => $num('repeat_penalty', 0.8, 2),
-                          'num_ctx' => in_array($ctx, self::CTX, true) ? $ctx : self::DEFAULTS['num_ctx']],
+                          'num_ctx' => in_array($ctx, self::CTX, true) ? $ctx : $def['num_ctx']],
         ];
         if (array_key_exists('think', $in)) $payload['think'] = (bool) $in['think'];
 

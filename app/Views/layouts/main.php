@@ -92,6 +92,7 @@ $link = static fn (string $path, string $key, string $label, string $cls, string
       <?php $errs = \App\Libraries\AppLog::recentErrors() ?>
       <?= $link('admin', 'admin', '관리자', $uri === 'admin' ? ' active' : '') ?>
       <?= $link('qwen', 'qwen', 'Qwen4', $on('qwen')) ?>
+      <?= $link('gemma', 'qwen', 'Gemma4', $on('gemma')) ?>
       <?= $link('admin/logs', 'logs', '로그', $on('admin/logs'), $errs ? '<span class="nav-badge" title="24시간 안의 오류">' . $errs . '</span>' : '') ?>
     <?php endif ?>
     <div class="nav-foot">

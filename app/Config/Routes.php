@@ -177,6 +177,12 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->post('chat', 'Qwen::chat');
         $routes->post('unload', 'Qwen::unload');
     });
+    $routes->group('gemma', ['filter' => 'admin'], static function (RouteCollection $routes) {
+        $routes->get('', 'Qwen::index');
+        $routes->get('state', 'Qwen::state');
+        $routes->post('chat', 'Qwen::chat');
+        $routes->post('unload', 'Qwen::unload');
+    });
 
     $routes->group('ops', ['filter' => 'admin'], static function (RouteCollection $routes) {
         $routes->get('status', 'Ops::status');

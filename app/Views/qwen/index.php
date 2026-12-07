@@ -36,8 +36,8 @@ main.wide.settings.qwen { max-width: 860px; }
 .qw-set textarea { font: inherit; font-size: 14px; border: 1px solid var(--separator); border-radius: 10px; padding: 8px 10px; background: var(--bg-elev); color: var(--label); }
 </style>
 <main class="wide settings qwen">
-  <h1>Qwen4</h1>
-  <p class="muted small" style="margin-top:-6px">이 PC의 Qwen4-35B-A3B 무검열판(<?= esc($info['quant'] ?: 'IQ3_S') ?>, Ollama <code><?= esc($model) ?></code>)에 직접 지시합니다. 한자 혼입 방지 패치의 한국어 전용 시스템 프롬프트와 샘플링 값이 기본으로 들어 있습니다. 대화는 이 브라우저에만 저장됩니다.</p>
+  <h1><?= esc($m['title']) ?></h1>
+  <p class="muted small" style="margin-top:-6px">이 PC의 <?= esc($m['desc']) ?>(<?= esc(trim(($info['params'] ?? '') . ' ' . ($info['quant'] ?? ''))) ?>, Ollama <code><?= esc($model) ?></code>)에 직접 지시합니다. <?= esc($m['note']) ?> 대화와 설정은 이 브라우저에만 저장되고, 모델별로 따로 보관됩니다.</p>
   <?php if (! $info['up']): ?><div class="qw-off">Ollama가 응답하지 않습니다.</div>
   <?php elseif (! $info['installed']): ?><div class="qw-off">모델 <?= esc($model) ?>가 아직 없습니다 (받는 중이거나 만들기 전).</div><?php endif ?>
 
@@ -59,13 +59,13 @@ main.wide.settings.qwen { max-width: 860px; }
       <div><label for="qwCtx">컨텍스트</label><select class="input" id="qwCtx"><?php foreach ($ctx as $c): ?><option value="<?= $c ?>"><?= number_format($c) ?></option><?php endforeach ?></select></div>
       <div><label for="qwThink">생각 과정</label><select class="input" id="qwThink"><option value="1">켬 (느리지만 꼼꼼)</option><option value="0">끔 (빠름)</option></select></div>
     </div>
-    <button class="btn sm secondary" type="button" id="qwReset">패치 기본값으로</button>
+    <button class="btn sm secondary" type="button" id="qwReset">기본값으로</button>
   </details>
 
   <div class="qw-log" id="qwLog"></div>
 
   <form class="qw-form" id="qwForm">
-    <textarea id="qwInput" rows="3" placeholder="Qwen4에게 지시할 내용 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+    <textarea id="qwInput" rows="3" placeholder="<?= esc($m['title']) ?>에게 지시할 내용 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
     <div class="qw-row">
       <div class="qw-thumbs" id="qwThumbs"></div>
       <span class="spacer"></span>
@@ -77,14 +77,14 @@ main.wide.settings.qwen { max-width: 860px; }
 </main>
 <script>
 (() => {
-  const U = <?= json_encode(rtrim(site_url('qwen'), '/')) ?>;
+  const U = <?= json_encode(rtrim(site_url($key), '/')) ?>, K = <?= json_encode($key) ?>;
   const SYSTEM = <?= json_encode($system, JSON_UNESCAPED_UNICODE) ?>, DEF = <?= json_encode($defaults) ?>;
   let info = <?= json_encode($info) ?>;
   const $ = (id) => document.getElementById(id);
   const log = $('qwLog'), input = $('qwInput');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode / full */ } } };
-  let msgs = store.get('qwen.msgs', []);   // [{role, content, thinking?, stats?}] (pictures are not kept)
+  let msgs = store.get(K + '.msgs', []);   // [{role, content, thinking?, stats?}] (pictures are not kept)
   let pics = [], busy = null;
 
   // small markdown: fenced code, inline code, bold, paragraphs
@@ -106,9 +106,9 @@ main.wide.settings.qwen { max-width: 860px; }
     $('qwSystem').value = s.system ?? SYSTEM; $('qwTemp').value = s.options?.temperature ?? DEF.temperature; $('qwTopP').value = s.options?.top_p ?? DEF.top_p;
     $('qwTopK').value = s.options?.top_k ?? DEF.top_k; $('qwCtx').value = s.options?.num_ctx ?? DEF.num_ctx; $('qwThink').value = s.think === false ? '0' : '1';
   };
-  fill(store.get('qwen.set', {}));
-  document.querySelector('.qw-set').addEventListener('change', () => store.set('qwen.set', settings()));
-  $('qwReset').addEventListener('click', () => { fill({}); store.set('qwen.set', settings()); });
+  fill(store.get(K + '.set', {}));
+  document.querySelector('.qw-set').addEventListener('change', () => store.set(K + '.set', settings()));
+  $('qwReset').addEventListener('click', () => { fill({}); store.set(K + '.set', settings()); });
 
   const state = () => {
     const can = (c) => (info.caps || []).includes(c);
@@ -136,7 +136,7 @@ main.wide.settings.qwen { max-width: 860px; }
     }
     return el;
   };
-  const render = () => { log.replaceChildren(...msgs.map(bubble)); store.set('qwen.msgs', msgs.map(({ pics, ...m }) => m)); };
+  const render = () => { log.replaceChildren(...msgs.map(bubble)); store.set(K + '.msgs', msgs.map(({ pics, ...m }) => m)); };
   const bottom = () => window.scrollTo({ top: document.documentElement.scrollHeight });
   render();
 
