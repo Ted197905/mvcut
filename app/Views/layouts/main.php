@@ -50,6 +50,7 @@ $I = [
   'drafts'   => '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   'ssul'     => '<path d="M12 3l1.9 4.9L19 9.8l-4.9 1.9L12 17l-1.9-5.3L5 9.8l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
   'hnews'    => '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h6M7 13h10M7 16.5h10"/>',
+  'fanfic'   => '<path d="M12 20s-7-4.4-7-9.5A4 4 0 0 1 12 8a4 4 0 0 1 7 2.5C19 15.6 12 20 12 20z"/>',
   'hssul'    => '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>',
   'xquote'   => '<path d="M9 7H5v6h4v1a3 3 0 0 1-3 3"/><path d="M19 7h-4v6h4v1a3 3 0 0 1-3 3"/>',
   'collect'  => '<path d="M12 3v11"/><path d="M7.5 10L12 14.5 16.5 10"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
@@ -77,6 +78,7 @@ $link = static fn (string $path, string $key, string $label, string $cls, string
       <div class="nav-sec">콘텐츠</div>
       <?= $link('drafts', 'drafts', '초안', $on('drafts')) ?>
       <?= $link('ssul', 'ssul', 'AI 썰', $on('ssul')) ?>
+      <?= $link('fanfic', 'fanfic', '팬픽 썰', $on('fanfic')) ?>
       <?= $link('hnews', 'hnews', '한류 뉴스', $on('hnews')) ?>
       <?= $link('hssul', 'hssul', '한류 썰', $on('hssul')) ?>
       <?= $link('xquote', 'xquote', '인용 대상', $on('xquote')) ?>

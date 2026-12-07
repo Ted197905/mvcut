@@ -150,6 +150,16 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->post('(:num)/delete', 'Ssul::delete/$1');
     });
 
+    $routes->group('fanfic', ['filter' => 'admin'], static function (RouteCollection $routes) {
+        $routes->get('', 'Fanfic::index');
+        $routes->get('status', 'Fanfic::status');
+        $routes->post('jobs', 'Fanfic::create');
+        $routes->post('(:num)/save', 'Fanfic::save/$1');
+        $routes->post('(:num)/draft', 'Fanfic::draft/$1');
+        $routes->post('(:num)/redo', 'Fanfic::redo/$1');
+        $routes->post('(:num)/next', 'Fanfic::next/$1');
+        $routes->post('(:num)/delete', 'Fanfic::delete/$1');
+    });
     $routes->group('hssul', ['filter' => 'admin'], static function (RouteCollection $routes) {
         $routes->get('', 'Hssul::index');
         $routes->get('status', 'Hssul::status');
