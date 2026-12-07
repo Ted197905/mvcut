@@ -108,7 +108,7 @@ $link = static fn (string $path, string $key, string $label, string $cls, string
 </div></nav>
 <?= $this->renderSection('content') ?>
 <script src="<?= asset_url('assets/js/app.js') ?>"></script>
-<?php if (session()->get('role') === 'admin'): ?><?= view('partials/opsbar') ?><?php endif ?>
+<?php if (session()->get('role') === 'admin'): ?><?= view('partials/opsbar') ?><?= view('partials/chatwatch') ?><?php endif ?>
 <?= $this->renderSection('scripts') ?>
 </body>
 </html>

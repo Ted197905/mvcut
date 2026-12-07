@@ -123,7 +123,7 @@ class Qwen extends BaseController
         $num = static fn (string $k, float $lo, float $hi) => max($lo, min($hi, (float) ($o[$k] ?? $def[$k])));
         $ctx = (int) ($o['num_ctx'] ?? $def['num_ctx']);
         $payload = [
-            'model' => $this->m()['model'], 'stream' => true, 'keep_alive' => '10m', 'messages' => $msgs,
+            'model' => $this->m()['model'], 'stream' => true, 'keep_alive' => (O::HOLD_AFTER / 60) . 'm', 'messages' => $msgs,
             'options' => ['temperature' => $num('temperature', 0, 2), 'top_p' => $num('top_p', 0.05, 1), 'top_k' => (int) $num('top_k', 1, 200),
                           'min_p' => $num('min_p', 0, 1), 'repeat_penalty' => $num('repeat_penalty', 0.8, 2),
                           'num_ctx' => in_array($ctx, self::CTX, true) ? $ctx : $def['num_ctx']],
@@ -192,6 +192,31 @@ class Qwen extends BaseController
         $file = $this->file($id);
         if ($file && is_file($file)) touch($file . '.stop');
         return $this->response->setJSON(['ok' => true]);
+    }
+
+    /**
+     * GET /qwen/peek/<id> - for the other pages of the site (partials/chatwatch): is answer <id> in?
+     * {state: run | done | error | stop | gone, text: its first lines, held: until when the automatic work waits}
+     */
+    public function peek(string $id)
+    {
+        $file = $this->file($id);
+        if (! $file || ! is_file($file)) return $this->response->setJSON(['state' => 'gone']);
+        $fh = fopen($file, 'rb');
+        fseek($fh, -13, SEEK_END);
+        $ended = trim((string) fread($fh, 13)) === '{"end":true}';
+        if (! $ended) return $this->response->setJSON(['state' => 'run']);
+        if (is_file($file . '.stop')) return $this->response->setJSON(['state' => 'stop']);
+        rewind($fh);
+        $text = $error = '';
+        while (($line = fgets($fh)) !== false) {
+            $j = json_decode($line, true);
+            if (isset($j['error'])) $error = (string) $j['error'];
+            if (mb_strlen($text) < 600) $text .= (string) ($j['message']['content'] ?? '');
+        }
+        $text = trim($text);
+        return $this->response->setJSON(['state' => $error !== '' ? 'error' : 'done', 'held' => O::held(),
+            'text' => $error !== '' ? $error : (mb_strlen($text) > 600 ? mb_substr($text, 0, 600) . ' ...' : $text)]);
     }
 
     /**
