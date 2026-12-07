@@ -147,15 +147,28 @@ class Edit extends BaseController
         if (! is_file($file)) return $this->response->setStatusCode(404)->setJSON(['error' => '영상 파일이 없습니다.']);
         session_write_close();
         set_time_limit(180);
-        $num = static fn ($k, $lo, $hi) => (string) round(max($lo, min($hi, (float) ($in[$k] ?? 0))), 5);
-        $r = \App\Libraries\Ffmpeg::run([$py, ROOTPATH . 'bin/track_point.py', '--in', $file, '--x', $num('x', 0, 1), '--y', $num('y', 0, 1),
-            '--at', (string) round(max($from, min($to, (float) ($in['at'] ?? $from))), 4), '--from', (string) round($from, 4), '--to', (string) round($to, 4)],
-            170, ['PYTHONPATH' => rtrim(ROOTPATH, '/') . '/pylibs']);
-        $j = $r['code'] === 0 ? json_decode((string) $r['stdout'], true) : null;
+        $num  = static fn ($k, $lo, $hi) => (string) round(max($lo, min($hi, (float) ($in[$k] ?? 0))), 5);
+        $args = ['--in', $file, '--x', $num('x', 0, 1), '--y', $num('y', 0, 1),
+                 '--at', (string) round(max($from, min($to, (float) ($in['at'] ?? $from))), 4), '--from', (string) round($from, 4), '--to', (string) round($to, 4)];
+        $env  = ['PYTHONPATH' => rtrim(ROOTPATH, '/') . '/pylibs', 'LD_LIBRARY_PATH' => '/usr/lib/wsl/lib', 'HOME' => rtrim(WRITEPATH, '/')];
+        $j = null; $err = '';
+        // SAM 2 follows the object under the click through fast moves and turns (GPU, for accounts allowed to use
+        // the AI features); plain optical flow is the fallback and the answer for everyone else
+        if (session()->get('ai_enabled') && is_file(ROOTPATH . 'bin/track_object.py') && is_dir(ROOTPATH . 'vendor_ml/sam2')) {
+            \App\Libraries\JobRunner::ollamaFree();
+            $r = \App\Libraries\Ffmpeg::run(array_merge([$py, ROOTPATH . 'bin/track_object.py'], $args, ['--weights-dir', ROOTPATH . 'vendor_ml/sam2']), 170, $env);
+            $j = $r['code'] === 0 ? json_decode((string) $r['stdout'], true) : null;
+            if (! is_array($j) || empty($j['pts'])) { $j = null; $err = trim((string) ($r['stderr'] ?? '')); log_message('warning', 'track_object failed: ' . mb_substr($err, -400)); }
+        }
+        if ($j === null) {
+            $r = \App\Libraries\Ffmpeg::run(array_merge([$py, ROOTPATH . 'bin/track_point.py'], $args), 170, $env);
+            $j = $r['code'] === 0 ? json_decode((string) $r['stdout'], true) : null;
+            if (is_array($j)) $j['engine'] = 'flow';
+        }
         if (! is_array($j) || empty($j['pts'])) {
             return $this->response->setStatusCode(500)->setJSON(['error' => '추적에 실패했습니다: ' . mb_substr(trim((string) ($r['stderr'] ?? '')), -200)]);
         }
-        return $this->response->setJSON(['ok' => true, 'fps' => $j['fps'], 'pts' => $j['pts']]);
+        return $this->response->setJSON(['ok' => true, 'fps' => $j['fps'], 'pts' => $j['pts'], 'engine' => $j['engine'] ?? '']);
     }
 
     public function submit(int $id)

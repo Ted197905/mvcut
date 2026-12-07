@@ -1232,7 +1232,7 @@
       c.track = { pts, ox: 0, oy: 0 };   // the asset sits on the spot; drag it to offset
       trackBusy = false;
       $('assetTrackHint').textContent = '';
-      flash('지점을 ' + pts.length + '프레임 따라갔습니다.' + (lost > pts.length * 0.2 ? ' 놓친 구간이 많습니다: 무늬가 뚜렷한 곳을 찍으면 잘 따라갑니다.' : ''));
+      flash((j.engine === 'sam2' ? '대상을 ' : '지점을 ') + pts.length + '프레임 따라갔습니다.' + (lost > pts.length * 0.2 ? ' 놓친 구간이 많습니다: 무늬가 뚜렷한 곳을 찍으면 잘 따라갑니다.' : ''));
       renderSubs(); renderCueTrack(true);
     } catch (err) { $('assetTrackHint').textContent = '실패: ' + err.message; }
     trackBusy = false; $('btnAssetTrack').disabled = false; syncSubFields();

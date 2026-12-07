@@ -337,3 +337,4 @@
 .asset-tile:hover .x { opacity: 1; }
 .cue.asset { background: rgba(48,209,88,.3); border-color: rgba(48,209,88,.6); }
 .cue.asset.selected { background: rgba(48,209,88,.6); border-color: #fff; }
+.ed-stage .assetel video { position: static; left: auto; top: auto; transform: none; }

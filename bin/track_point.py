@@ -7,9 +7,9 @@ x, y: the spot as fractions of the frame as stored (no rotation applied); at: th
 clicked on; the spot is followed forward to --to and backward to --from. Prints one JSON object:
   {"fps": 30.0, "pts": [[t, x, y, ok], ...]}   t in seconds of this video, x/y fractions, ok 0 where the spot was lost
                                                  (the last good place is held).
-Pyramidal Lucas-Kanade flow on corner points around the spot, checked forward-backward; the spot moves by the
-median of the surviving points and the points are re-seeded around it as they thin out. Frames are read small
-(longest side 640), which is plenty for a position.
+Pyramidal Lucas-Kanade flow on corner points around the spot (checked forward-backward, the spot moves by their
+median), corrected every frame by matching the look of the spot itself. Frames are read small (longest side 640),
+which is plenty for a position.
 """
 import argparse
 import json
@@ -36,13 +36,44 @@ def seed(gray, c, r):
     return np.array(pts, dtype=np.float32).reshape(-1, 1, 2)
 
 
+def patch(gray, c, r):
+    """The square of half-size r around c, or None when it does not fit in the frame."""
+    h, w = gray.shape
+    x, y, r = int(round(c[0])), int(round(c[1])), int(round(r))
+    if x - r < 0 or y - r < 0 or x + r + 1 > w or y + r + 1 > h:
+        return None
+    return gray[y - r:y + r + 1, x - r:x + r + 1]
+
+
+def match(gray, tpl, c, reach):
+    """Best place of tpl within `reach` px of c: (score, (x, y)) by normalised correlation."""
+    if tpl is None:
+        return 0.0, None
+    h, w = gray.shape
+    r = tpl.shape[0] // 2
+    x0, y0 = int(round(c[0] - r - reach)), int(round(c[1] - r - reach))
+    x1, y1 = int(round(c[0] + r + reach)) + 1, int(round(c[1] + r + reach)) + 1
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+    win = gray[y0:y1, x0:x1]
+    if win.shape[0] <= tpl.shape[0] or win.shape[1] <= tpl.shape[1] or float(tpl.std()) < 2.0:
+        return 0.0, None
+    res = cv2.matchTemplate(win, tpl, cv2.TM_CCOEFF_NORMED)
+    _, score, _, loc = cv2.minMaxLoc(res)
+    return float(score), (x0 + loc[0] + r, y0 + loc[1] + r)
+
+
 def follow(frames, c0, r):
-    """frames: grayscale images in the order to walk; returns [(x, y, ok)] for frames[1:]."""
+    """frames: grayscale images in the order to walk; returns [(x, y, ok)] for frames[1:].
+
+    Each frame: the flow of the corner points says where the spot went (good at fast moves), then the look of the
+    spot itself - the patch as it was clicked, and as it was last seen for sure - pulls it back onto the thing, which
+    is what keeps the small errors of the flow from adding up over a few seconds."""
     out = []
     c = np.array(c0, dtype=np.float32)
     prev = frames[0]
     pts = seed(prev, c, r)
-    lost = 0
+    first = patch(prev, c, r)      # the spot as clicked
+    recent = first                 # the spot as it looked the last time the match was sure
     for g in frames[1:]:
         ok = False
         if len(pts) >= 4:
@@ -62,13 +93,25 @@ def follow(frames, c0, r):
                     ok = True
         h, w = g.shape
         c[0] = min(max(c[0], 0), w - 1); c[1] = min(max(c[1], 0), h - 1)
+        # the look of the spot: near where the flow put it when the flow held, further out when it did not
+        reach = 0.6 * r if ok else 2.0 * r
+        s1, p1 = match(g, first, c, reach)
+        s2, p2 = match(g, recent, c, reach)
+        if p1 is not None and s1 >= 0.62 and s1 >= s2 - 0.1:
+            c = np.array(p1, dtype=np.float32); ok = True
+            if s1 >= 0.8:
+                recent = first
+        elif p2 is not None and s2 >= 0.62:
+            c = np.array(p2, dtype=np.float32); ok = True
+        if ok and max(s1, s2) >= 0.72:
+            now = patch(g, c, r)
+            if now is not None:
+                recent = now
         if ok:
-            lost = 0
-            far = np.linalg.norm(pts.reshape(-1, 2) - c, axis=1) > 1.6 * r
+            far = np.linalg.norm(pts.reshape(-1, 2) - c, axis=1) > 1.6 * r if len(pts) else np.array([], dtype=bool)
             if len(pts) < 20 or far.any():
-                pts = np.concatenate([pts[~far], seed(g, c, r)]) if (~far).any() else seed(g, c, r)
+                pts = np.concatenate([pts[~far], seed(g, c, r)]) if len(pts) and (~far).any() else seed(g, c, r)
         else:
-            lost += 1
             pts = seed(g, c, r)   # try again from where it was last seen
         out.append((float(c[0]), float(c[1]), 1 if ok else 0))
         prev = g
