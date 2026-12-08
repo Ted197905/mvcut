@@ -51,7 +51,7 @@ main.wide.settings.ssul { max-width: 980px; }
 </style>
 <main class="wide settings ssul">
   <h1>AI 썰</h1>
-  <p class="muted small" style="margin-top:-6px">트렌드 키워드나 직접 넣은 키워드로 X 게시용 썰과 트렌드 기사를 로컬 모델(Qwen3.6)이 씁니다. 재구성 = 수집한 실제 썰을 잘 먹히는 형태로 다시 씀, 창작 = 지어낸 이야기(실존 인물/그룹/상호 없이), 기사 = 뉴스 검색과 수집 글로 조사한 내용만으로 작성. 결과는 고쳐서 복사하거나 초안으로 보냅니다.</p>
+  <p class="muted small" style="margin-top:-6px">트렌드 키워드나 직접 넣은 키워드로 X 게시용 썰과 트렌드 기사를 로컬 모델(썰은 Gemma4, 기사는 Qwen4)이 씁니다. 재구성 = 수집한 실제 썰을 잘 먹히는 형태로 다시 씀, 창작 = 지어낸 이야기(실존 인물/그룹/상호 없이), 기사 = 뉴스 검색과 수집 글로 조사한 내용만으로 작성. 결과는 고쳐서 복사하거나 초안으로 보냅니다.</p>
   <?php if (! $on['ssul']): ?><div class="ss-off">"AI 썰 작성" 스위치가 꺼져 있어 요청이 대기만 합니다. 설정 &gt; 자동 기능에서 켜 주세요.</div><?php endif ?>
   <?php if (! $on['trends']): ?><div class="ss-off">"트렌드 키워드" 스위치가 꺼져 있어 아래 목록이 갱신되지 않습니다. 설정 &gt; 자동 기능에서 켜 주세요.</div><?php endif ?>
 

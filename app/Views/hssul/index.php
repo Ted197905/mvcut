@@ -44,7 +44,7 @@ main.wide.settings.hssul { max-width: 1000px; }
 </style>
 <main class="wide settings hssul">
   <h1>한류 썰</h1>
-  <p class="muted small" style="margin-top:-6px">국내/해외 커뮤니티에서 아이돌/배우의 촬영장, 녹음실, 연습실, 무대 뒤, 목격담 같은 비하인드 글을 30분마다 모아 중복 없이 쌓습니다. 고른 글만 로컬 모델(Qwen3.6)이 원문 사실 그대로 재미있는 썰로 다시 쓰고, 이미지는 Qwen이 프롬프트를 짜서 로컬 MiniMax H3 Image로 정사각형으로 그립니다(실존 인물 얼굴/이름은 그리지 않음).</p>
+  <p class="muted small" style="margin-top:-6px">국내/해외 커뮤니티에서 아이돌/배우의 촬영장, 녹음실, 연습실, 무대 뒤, 목격담 같은 비하인드 글을 30분마다 모아 중복 없이 쌓습니다. 고른 글만 로컬 모델(Qwen4)이 원문 사실 그대로 재미있는 썰로 다시 쓰고, 이미지는 Qwen이 프롬프트를 짜서 로컬 MiniMax H3 Image로 정사각형으로 그립니다(실존 인물 얼굴/이름은 그리지 않음).</p>
   <?php if (! $on['hssul']): ?><div class="hs-off">"한류 썰 수집" 스위치가 꺼져 있어 라이브러리가 갱신되지 않습니다. 설정 &gt; 자동 기능에서 켜 주세요.</div><?php endif ?>
   <?php if (! $on['hssul_ai']): ?><div class="hs-off">"한류 썰 생성" 스위치가 꺼져 있어 AI 생성/이미지 요청이 대기만 합니다.</div><?php endif ?>
 

@@ -443,7 +443,8 @@ def main() -> int:
     ap.add_argument("--sensevoice", default="", help="sherpa-onnx SenseVoice model dir")
     ap.add_argument("--aligner", default="", help="MMS forced aligner model dir (transformers)")
     ap.add_argument("--ollama", default="http://localhost:11434")
-    ap.add_argument("--llm", default="huihui_ai/Qwen3.6-abliterated:35b-a3b-q4_K")
+    # the subtitle lines corrected and put into Korean: Gemma4 (2026-12-08: the more natural lines of Qwen4 / Gemma4, 17 GB against 31 GB)
+    ap.add_argument("--llm", default="gemma4-ko")
     ap.add_argument("--vlm", default="huihui_ai/qwen3-vl-abliterated:8b-instruct")
     a = ap.parse_args()
     lang = None if a.lang in ("", "auto") else a.lang

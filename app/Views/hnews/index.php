@@ -47,7 +47,7 @@ main.wide.settings.hnews { max-width: 1000px; }
 </style>
 <main class="wide settings hnews">
   <h1>한류 뉴스</h1>
-  <p class="muted small" style="margin-top:-6px">수집기가 모으는 한류/아이돌 소식(국내외 뉴스 사이트와 웹진, 뉴스 계정, 커뮤니티)을 5분마다 같은 사건끼리 묶어 순위를 매깁니다. 글은 자동으로 쓰지 않고, 고른 이슈만 로컬 모델(Qwen3.6)이 수집된 자료만으로 뉴스 글 또는 사실 기반 썰로 쓴 뒤 한 줄씩 자료와 대조합니다.</p>
+  <p class="muted small" style="margin-top:-6px">수집기가 모으는 한류/아이돌 소식(국내외 뉴스 사이트와 웹진, 뉴스 계정, 커뮤니티)을 5분마다 같은 사건끼리 묶어 순위를 매깁니다. 글은 자동으로 쓰지 않고, 고른 이슈만 로컬 모델(Qwen4)이 수집된 자료만으로 뉴스 글 또는 사실 기반 썰로 쓴 뒤 한 줄씩 자료와 대조합니다.</p>
   <?php if (! $on['collect']): ?><div class="hn-off">"목록 수집" 스위치가 꺼져 있어 새 소식이 들어오지 않습니다. 설정 &gt; 자동 기능에서 켜 주세요.</div><?php endif ?>
   <?php if (! $on['hnews']): ?><div class="hn-off">"한류 이슈 선정" 스위치가 꺼져 있어 이슈 목록이 갱신되지 않습니다.</div><?php endif ?>
   <?php if (! $on['hnews_ai']): ?><div class="hn-off">"한류 뉴스 작성" 스위치가 꺼져 있어 작성 요청이 대기만 합니다.</div><?php endif ?>
