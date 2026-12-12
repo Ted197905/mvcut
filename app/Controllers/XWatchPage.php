@@ -137,7 +137,7 @@ class XWatchPage extends BaseController
     public function token()
     {
         [$issued] = XWatch::addDevice($this->uid(), (string) $this->request->getPost('name'));
-        return redirect()->to('/xwatch#ext')->with('xtoken', $issued)->with('flash', '새 브라우저용 키를 발급했습니다. 아래 키를 그 브라우저의 확장 설정에 붙여 넣으세요.');
+        return redirect()->to('/xwatch#settings')->with('xtoken', $issued)->with('flash', '새 브라우저용 키를 발급했습니다. 아래 키를 그 브라우저의 확장 설정에 붙여 넣으세요.');
     }
 
     /** POST /xwatch/device/{id}  action=feature (key, on) | name (name) | main | delete - one browser the extension is installed in */
@@ -152,7 +152,7 @@ class XWatchPage extends BaseController
             default   => false,
         };
         if ($this->request->isAJAX()) return $this->response->setJSON(['ok' => $ok]);
-        return redirect()->to('/xwatch#ext')->with($ok ? 'flash' : 'error', $ok ? ($a === 'delete' ? '키를 지웠습니다. 그 브라우저의 확장은 더 이상 이 서버와 동작하지 않습니다.' : '저장했습니다.') : '실패했습니다.');
+        return redirect()->to('/xwatch#settings')->with($ok ? 'flash' : 'error', $ok ? ($a === 'delete' ? '키를 지웠습니다. 그 브라우저의 확장은 더 이상 이 서버와 동작하지 않습니다.' : '저장했습니다.') : '실패했습니다.');
     }
 
     /** Queues a check; the worker picks it up within a few seconds. */
