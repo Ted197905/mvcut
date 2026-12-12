@@ -8,8 +8,9 @@ use App\Models\JobModel;
 use App\Models\MediaModel;
 
 /**
- * Endpoints for the MV Cut X Chrome extension. Authenticated by the per-user token
- * (Authorization: Bearer mvx_...), not by the session, and exempt from CSRF.
+ * Endpoints for the MV Cut X Chrome extension. Authenticated by the key of the browser it runs in
+ * (Authorization: Bearer mvx_..., x_devices), not by the session, and exempt from CSRF. An action that is switched
+ * off for that browser (XWatch::FEATURES) is refused with 403 {"off": "<key>"}.
  */
 class XApi extends BaseController
 {
@@ -17,7 +18,41 @@ class XApi extends BaseController
     {
         $h = (string) $this->request->getHeaderLine('Authorization');
         $bearer = preg_match('/^Bearer\s+(\S+)$/i', $h, $m) ? $m[1] : '';
-        return XWatch::byToken($bearer);
+        return XWatch::byToken($bearer, (string) $this->request->getHeaderLine('X-Ext-Version'));
+    }
+
+    /** The answer for an action this browser has switched off, or null when it is on. */
+    private function off(array $w, string $feature)
+    {
+        if ($w['device']['features'][$feature] ?? true) return null;
+        return $this->response->setStatusCode(403)->setJSON(['error' => '이 브라우저에서는 꺼 둔 동작입니다: ' . XWatch::FEATURES[$feature][0], 'off' => $feature]);
+    }
+
+    private function mine(array $d): array
+    {
+        return ['id' => (int) $d['id'], 'name' => $d['name'], 'main' => (bool) $d['is_main'], 'features' => $d['features'],
+                'version' => (string) $d['version'], 'seen' => $d['last_seen_at'] ? strtotime($d['last_seen_at'] . ' UTC') : null];
+    }
+
+    /** GET /xapi/devices - every browser of the user with its switches; the main browser's options page lists them */
+    public function devices()
+    {
+        $w = $this->watch();
+        if (! $w) return $this->deny();
+        $all = $w['device']['is_main'] ? XWatch::devices((int) $w['user_id']) : [$w['device']];
+        return $this->response->setJSON(['me' => (int) $w['device']['id'], 'main' => (bool) $w['device']['is_main'],
+            'features' => array_map(static fn ($f) => ['name' => $f[0], 'about' => $f[1]], XWatch::FEATURES), 'devices' => array_map([$this, 'mine'], $all)]);
+    }
+
+    /** POST /xapi/devices/{id}  {"features": {"queue": false}} - the main browser only (another one could switch itself back on) */
+    public function device(int $id)
+    {
+        $w = $this->watch();
+        if (! $w) return $this->deny();
+        if (! $w['device']['is_main']) return $this->response->setStatusCode(403)->setJSON(['error' => '메인 브라우저에서만 바꿀 수 있습니다.']);
+        $body = $this->request->getJSON(true) ?: [];
+        if (! XWatch::setDevice((int) $w['user_id'], $id, ['features' => (array) ($body['features'] ?? [])])) return $this->response->setStatusCode(404)->setJSON(['error' => 'not found']);
+        return $this->devices();
     }
 
     private function deny()
@@ -30,6 +65,7 @@ class XApi extends BaseController
     {
         $w = $this->watch();
         if (! $w) return $this->deny();
+        if ($r = $this->off($w, 'purge')) return $r;
         $row = XWatch::purgeUpdate((int) $w['user_id'], $id, $this->request->getJSON(true) ?: []);
         return $row ? $this->response->setJSON(['ok' => true, 'status' => $row['status']]) : $this->response->setStatusCode(404)->setJSON(['ok' => false]);
     }
@@ -39,7 +75,7 @@ class XApi extends BaseController
     {
         $w = $this->watch();
         if (! $w) return $this->deny();
-        return $this->response->setJSON(XWatch::status($w));
+        return $this->response->setJSON(XWatch::status($w) + ['device' => $this->mine($w['device'])]);
     }
 
     /** POST /xapi/posts  {"posts":[{id,handle,time,kind,text,reply_to}]} */
@@ -47,16 +83,17 @@ class XApi extends BaseController
     {
         $w = $this->watch();
         if (! $w) return $this->deny();
+        if ($r = $this->off($w, 'posts')) return $r;
         $body = json_decode((string) $this->request->getBody(), true);
         $posts = is_array($body['posts'] ?? null) ? $body['posts'] : [];
         // first contact: adopt the logged-in X account the extension reports
         if ($w['handle'] === '' && ($viewer = XWatch::cleanHandle((string) ($body['viewer'] ?? ''))) !== '') {
             XWatch::update((int) $w['user_id'], ['handle' => $viewer, 'next_check_at' => null]);
-            $w = XWatch::forUser((int) $w['user_id']);
+            $w = XWatch::forUser((int) $w['user_id']) + ['device' => $w['device']];
         }
         $new = XWatch::savePosts($w, $posts);
         if ($new > 0) \App\Libraries\Drafts::matchPosted($posts);
-        return $this->response->setJSON(['saved' => $new] + XWatch::status($w));
+        return $this->response->setJSON(['saved' => $new] + XWatch::status($w) + ['device' => $this->mine($w['device'])]);
     }
 
     /** POST /xapi/scheduled  {"viewer": "...", "items":[{id,at,kind,text,media,thumb}]} - the full list, replaces the stored one. */
@@ -64,6 +101,7 @@ class XApi extends BaseController
     {
         $w = $this->watch();
         if (! $w) return $this->deny();
+        if ($r = $this->off($w, 'scheduled')) return $r;
         $body = json_decode((string) $this->request->getBody(), true) ?: [];
         if ($w['handle'] === '' || strcasecmp(XWatch::cleanHandle((string) ($body['viewer'] ?? '')), $w['handle']) !== 0) {
             return $this->response->setStatusCode(409)->setJSON(['error' => '감시 중인 계정의 목록이 아닙니다.']);
@@ -82,6 +120,7 @@ class XApi extends BaseController
     {
         $w = $this->watch();
         if (! $w) return $this->deny();
+        if ($r = $this->off($w, 'save')) return $r;
         $body = json_decode((string) $this->request->getBody(), true) ?: [];
         $url  = trim((string) ($body['url'] ?? ''));
         $platform = MediaSupport::platformOf($url);
@@ -123,6 +162,7 @@ class XApi extends BaseController
     {
         $w = $this->watch();
         if (! $w) return $this->deny();
+        if ($r = $this->off($w, 'queue')) return $r;
         if ($w['handle'] === '') return $this->response->setJSON(['items' => []]);
         return $this->response->setJSON(['items' => \App\Libraries\Drafts::queue((int) $w['user_id']), 'handle' => $w['handle']]);
     }
@@ -132,6 +172,7 @@ class XApi extends BaseController
     {
         $w = $this->watch();
         if (! $w) return $this->deny();
+        if ($r = $this->off($w, 'queue')) return $r;
         $body = json_decode((string) $this->request->getBody(), true) ?: [];
         $e = \App\Libraries\Drafts::report($id, $body);
         return $this->response->setStatusCode($e ? 409 : 200)->setJSON($e ? ['error' => $e] : ['ok' => true]);
@@ -142,6 +183,7 @@ class XApi extends BaseController
     {
         $w = $this->watch();
         if (! $w) return $this->deny();
+        if ($r = $this->off($w, 'save')) return $r;
         $job = (new JobModel())->where('id', $id)->where('user_id', (int) $w['user_id'])->first();
         if (! $job) return $this->response->setStatusCode(404)->setJSON(['error' => 'not found']);
         $out = ['status' => $job['status'], 'progress' => (int) $job['progress'], 'error' => $job['error']];

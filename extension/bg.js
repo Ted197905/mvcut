@@ -17,11 +17,19 @@ async function api(path, opts = {}) {
   const { server, token } = await settings();
   if (!token) throw new Error('no token');
   const res = await fetch(server + path, Object.assign({}, opts, {
-    headers: Object.assign({ Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, opts.headers || {})
+    headers: Object.assign({ Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Ext-Version': chrome.runtime.getManifest().version }, opts.headers || {})
   }));
   if (res.status === 401) throw new Error('토큰이 올바르지 않습니다');
+  if (res.status === 403) { const j = await res.json().catch(() => ({})); throw new Error(j.error || 'HTTP 403'); }
   if (!res.ok) throw new Error('HTTP ' + res.status);
   return res.json();
+}
+
+// The actions of this browser (MV Cut > X 관리 > 크롬 확장 연결, or the main browser's options page): the server sends
+// them with every status (status.device.features). Until one has arrived, and with an older server, everything is on.
+async function feat(key) {
+  const { device } = await get(['device']);
+  return !(device && device.features && device.features[key] === false);
 }
 
 /** Same rules as the server (XWatch::timeline), on the posts this browser has seen. */
@@ -43,6 +51,7 @@ function computeLocal(posts, limits) {
 async function refreshBadge() {
   const { status, local } = await get(['status', 'local']);
   const now = Date.now() / 1000;
+  if (!(await feat('notify'))) { chrome.action.setBadgeText({ text: '' }); return; }
   if (status && status.check && status.check.status === 'banned') {
     chrome.action.setBadgeText({ text: 'BAN' });
     chrome.action.setBadgeBackgroundColor({ color: '#d70015' });
@@ -73,9 +82,13 @@ async function handleStatus(st) {
     if (p.synced && !have.has(p.id) && Date.parse(p.time) > since) { p.synced = false; resend = true; }
   }
   if (resend) await set({ posts });
+  if (st.device) await set({ device: st.device });
   const c = st.check;
+  const quiet = !(await feat('notify'));
   if (c && c.id !== notified.checkId) {
-    if (c.status === 'banned') {
+    if (quiet) {
+      // alerts are off in this browser: the check is only remembered
+    } else if (c.status === 'banned') {
       notify('ban', 'X 제한 감지 (@' + st.handle + ')', c.summary);
     } else if (c.status === 'ok' && notified.status === 'banned') {
       notify('ok', 'X 제한 해제 (@' + st.handle + ')', c.summary);
@@ -103,7 +116,7 @@ let uploading = false;
 async function upload() {
   const { posts = {}, viewer = '' } = await get(['posts', 'viewer']);
   const unsent = Object.values(posts).filter((p) => !p.synced);
-  if (!unsent.length || uploading) return;
+  if (!unsent.length || uploading || !(await feat('posts'))) return;
   uploading = true;
   try {
     const st = await api('/xapi/posts', { method: 'POST', body: JSON.stringify({ posts: unsent, viewer }) });
@@ -144,6 +157,7 @@ function schedItems(j) {
 }
 
 async function pollScheduled() {
+  if (!(await feat('scheduled'))) return;
   const s = await get(['status', 'viewer', 'schedQid']);
   const handle = (s.status && s.status.handle) || '';
   // the list belongs to whoever is signed in to x.com in this browser
@@ -261,7 +275,7 @@ async function scheduleOne(item, tabId) {
 
 let queueBusy = false;
 async function processQueue() {
-  if (queueBusy) return;
+  if (queueBusy || !(await feat('queue'))) return;
   queueBusy = true;
   try {
     const s = await get(['status', 'viewer', 'queued']);
@@ -345,13 +359,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg && msg.type === 'posts') { addPosts(msg.posts || []); return false; }
   if (msg && msg.type === 'scheduled') {
     if (msg.qid && /^[A-Za-z0-9_-]{10,40}$/.test(msg.qid)) set({ schedQid: msg.qid });
-    api('/xapi/scheduled', { method: 'POST', body: JSON.stringify({ items: msg.items || [], viewer: msg.viewer || '' }) })
+    feat('scheduled').then((on) => on && api('/xapi/scheduled', { method: 'POST', body: JSON.stringify({ items: msg.items || [], viewer: msg.viewer || '' }) }))
       .catch((e) => set({ lastError: String(e.message || e) }));
     return false;
   }
   // SAVE button on a post page: MV Cut downloads the link into the library
   if (msg && msg.type === 'save-post') {
-    api('/xapi/import', { method: 'POST', body: JSON.stringify({ url: msg.url, title: msg.title || '', images: msg.images || [], video: !!msg.video, text: msg.text || '' }) })
+    feat('save').then((on) => { if (!on) throw new Error('이 브라우저에서는 SAVE를 꺼 두었습니다.'); return api('/xapi/import', { method: 'POST', body: JSON.stringify({ url: msg.url, title: msg.title || '', images: msg.images || [], video: !!msg.video, text: msg.text || '' }) }); })
       .then((j) => reply(j)).catch((e) => reply({ ok: false, error: e.message }));
     return true;
   }

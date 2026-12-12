@@ -7,10 +7,14 @@
 </head>
 <body class="options">
   <h1>MV Cut X 관리</h1>
-  <p class="muted">MV Cut의 <b>X 관리</b> 화면에서 토큰을 발급해 붙여 넣으세요.</p>
+  <p class="muted">MV Cut의 <b>X 관리</b> 화면에서 이 브라우저용 키를 발급해 붙여 넣으세요.</p>
   <label>서버 주소<input id="server" class="input" placeholder="https://mvcut.blackout.kr"></label>
-  <label>확장 토큰<input id="token" class="input" placeholder="mvx_..." autocomplete="off" spellcheck="false"></label>
+  <label>이 브라우저의 키<input id="token" class="input" placeholder="mvx_..." autocomplete="off" spellcheck="false"></label>
   <div class="actions"><button id="save" class="btn">저장하고 연결 확인</button><span id="msg" class="small"></span></div>
+  <hr>
+  <h2>이 브라우저에서 할 동작</h2>
+  <p class="muted small" id="devNote">키는 브라우저마다 따로 발급합니다 (MV Cut &gt; X 관리 &gt; 크롬 확장 연결).</p>
+  <div id="devices"></div>
   <hr>
   <h2>동작 방식</h2>
   <ul class="small">

@@ -25,6 +25,7 @@ class XWatchPage extends BaseController
             'probe'   => Cookies::status(XWatch::PROBE),
             'tg'      => Telegram::config($this->uid()),
             'token'   => session()->getFlashdata('xtoken'),
+            'devices' => XWatch::devices($this->uid()),
             'purges'  => db_connect()->table('x_purges')->where('user_id', $this->uid())->orderBy('id', 'DESC')->get(8)->getResultArray(),
             'purgeRun' => XWatch::purgeRunning($this->uid()),
             'purgePrefs' => json_decode((string) ($w['purge_prefs'] ?? ''), true) ?: [],
@@ -135,8 +136,23 @@ class XWatchPage extends BaseController
 
     public function token()
     {
-        $issued = XWatch::issueToken($this->uid());
-        return redirect()->to('/xwatch#settings')->with('xtoken', $issued)->with('flash', '확장용 토큰을 새로 발급했습니다. 이전 토큰은 더 이상 동작하지 않습니다.');
+        [$issued] = XWatch::addDevice($this->uid(), (string) $this->request->getPost('name'));
+        return redirect()->to('/xwatch#ext')->with('xtoken', $issued)->with('flash', '새 브라우저용 키를 발급했습니다. 아래 키를 그 브라우저의 확장 설정에 붙여 넣으세요.');
+    }
+
+    /** POST /xwatch/device/{id}  action=feature (key, on) | name (name) | main | delete - one browser the extension is installed in */
+    public function device(int $id)
+    {
+        $a = (string) $this->request->getPost('action');
+        $ok = match ($a) {
+            'feature' => XWatch::setDevice($this->uid(), $id, ['features' => [(string) $this->request->getPost('key') => $this->request->getPost('on') === '1']]),
+            'name'    => XWatch::setDevice($this->uid(), $id, ['name' => (string) $this->request->getPost('name')]),
+            'main'    => XWatch::setDevice($this->uid(), $id, ['main' => true]),
+            'delete'  => XWatch::dropDevice($this->uid(), $id),
+            default   => false,
+        };
+        if ($this->request->isAJAX()) return $this->response->setJSON(['ok' => $ok]);
+        return redirect()->to('/xwatch#ext')->with($ok ? 'flash' : 'error', $ok ? ($a === 'delete' ? '키를 지웠습니다. 그 브라우저의 확장은 더 이상 이 서버와 동작하지 않습니다.' : '저장했습니다.') : '실패했습니다.');
     }
 
     /** Queues a check; the worker picks it up within a few seconds. */

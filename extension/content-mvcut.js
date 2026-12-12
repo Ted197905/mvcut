@@ -56,8 +56,7 @@ window.addEventListener('message', (e) => {
       submit: d.submit === true,
       files: Array.isArray(d.files) ? d.files.slice(0, 20).filter((f) => f && typeof f.url === 'string')
         .map((f) => ({ url: f.url, filename: String(f.filename || 'file'), mime: String(f.mime || 'application/octet-stream') })) : null,
-    }).catch(() => {});
-    ack(d, true);
+    }).then((r) => ack(d, !r || r.ok !== false, r && r.error)).catch(() => ack(d, true));   // off for this browser: the page says so
   } catch (err) {
     ack(d, false, '확장이 새로고침되어 이 페이지와 연결이 끊겼습니다. 페이지를 새로고침한 뒤 다시 누르세요.');
   }

@@ -11,11 +11,14 @@ const purgeByJob = (all, jobId) => Object.entries(all).find(([, j]) => j.id === 
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg && msg.type === 'send-to-x') {
-    chrome.tabs.create({ url: 'https://x.com/compose/post' }, (tab) => {
+    feat('sendx').then((on) => {
+      if (!on) return reply({ ok: false, error: '이 브라우저에서는 Send to X를 꺼 두었습니다 (MV Cut > X 관리 > 크롬 확장 연결).' });
+      chrome.tabs.create({ url: 'https://x.com/compose/post' }, (tab) => {
       const files = Array.isArray(msg.files) ? msg.files : (msg.url ? [{ url: msg.url, filename: msg.filename, mime: msg.mime }] : []);
       pending.set(tab.id, { files, text: String(msg.text || ''), note: String(msg.note || ''), at: Number(msg.at) || 0,
                             parts: Array.isArray(msg.parts) ? msg.parts : [], submit: msg.submit === true });
-      reply({ ok: true });
+        reply({ ok: true });
+      });
     });
     return true;
   }
@@ -41,6 +44,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg && msg.type === 'x-purge') {
     const from = sender.tab && sender.tab.id;
     (async () => {
+      if (msg.action !== 'stop' && !(await feat('purge'))) return reply({ ok: false, error: '이 브라우저에서는 게시물 정리를 꺼 두었습니다 (MV Cut > X 관리 > 크롬 확장 연결).' });
       const all = await loadPurges();
       if (msg.action === 'stop') {
         const [tabId, j] = purgeByJob(all, msg.job);

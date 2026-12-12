@@ -37,6 +37,8 @@ $routes->get('xapi/jobs/(:num)', 'XApi::job/$1');
 $routes->get('xapi/queue', 'XApi::queue');
 $routes->post('xapi/queue/(:num)', 'XApi::queueDone/$1');
 $routes->post('xapi/purge/(:num)', 'XApi::purge/$1');
+$routes->get('xapi/devices', 'XApi::devices');
+$routes->post('xapi/devices/(:num)', 'XApi::device/$1');
 
 $routes->group('', ['filter' => 'auth'], static function (RouteCollection $routes) {
     $routes->get('account', 'Settings::index');
@@ -53,6 +55,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->post('xwatch/telegram', 'XWatchPage::telegram');
     $routes->post('xwatch/settings', 'XWatchPage::save');
     $routes->post('xwatch/token', 'XWatchPage::token');
+    $routes->post('xwatch/device/(:num)', 'XWatchPage::device/$1');
     $routes->post('xwatch/check', 'XWatchPage::checkNow');
     $routes->post('xwatch/posts/(:num)/delete', 'XWatchPage::deletePost/$1');
     $routes->post('xwatch/purge', 'XWatchPage::purgeStart');

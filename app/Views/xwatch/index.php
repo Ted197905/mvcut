@@ -161,16 +161,51 @@ $gapTxt = static fn (?int $m) => $m === null ? '-' : ($m >= 60 ? intdiv($m, 60) 
     <?php endif ?>
   </section>
 
-  <section class="set-card">
+  <section class="set-card" id="ext">
     <h2>크롬 확장 연결</h2>
+    <p class="muted small">확장을 설치한 브라우저마다 키를 따로 발급하고, 그 브라우저에서 할 동작을 따로 켜고 끕니다. 꺼 둔 동작은 서버가 받지 않고 확장도 시작하지 않습니다(확장이 5분마다 상태를 받을 때 반영). 메인 브라우저는 확장 설정 화면에서도 모든 브라우저의 스위치를 바꿀 수 있습니다.</p>
     <?php if ($token): ?>
-      <p class="small">아래 토큰을 확장 설정에 붙여 넣으세요. 이 화면을 벗어나면 다시 볼 수 없습니다.</p>
+      <p class="small">아래 키를 그 브라우저의 확장 설정에 붙여 넣으세요. 이 화면을 벗어나면 다시 볼 수 없습니다.</p>
       <input class="input" readonly value="<?= esc($token) ?>" onclick="this.select()" style="font-family:ui-monospace,monospace;margin-bottom:12px">
-    <?php else: ?>
-      <p class="muted small"><?= $w['token_hash'] ? '토큰이 발급되어 있습니다. 잃어버렸으면 새로 발급하세요.' : '확장이 이 서버에 게시 기록을 보내고 상태를 받으려면 토큰이 필요합니다.' ?></p>
     <?php endif ?>
-    <form method="post" action="<?= site_url('xwatch/token') ?>"><?= csrf_field() ?><button class="btn sm secondary" type="submit"><?= $w['token_hash'] ? '토큰 재발급' : '토큰 발급' ?></button></form>
+    <?php foreach ($devices as $d): ?>
+      <div class="xd" data-id="<?= (int) $d['id'] ?>">
+        <div class="xd-head"><b><?= esc($d['name']) ?></b><?php if ($d['is_main']): ?><span class="ck-badge ok">메인</span><?php endif ?>
+          <span class="muted small"><?= $d['last_seen_at'] ? '마지막 접속 ' . esc(XWatch::kst(strtotime($d['last_seen_at'] . ' UTC'), 'n/j H:i')) : '아직 접속 없음' ?><?= $d['version'] ? ' · 확장 ' . esc($d['version']) : '' ?></span>
+          <span style="flex:1"></span>
+          <?php if (! $d['is_main']): ?><form method="post" action="<?= site_url('xwatch/device/' . (int) $d['id']) ?>"><?= csrf_field() ?><input type="hidden" name="action" value="main"><button class="linkbtn small" type="submit">메인으로</button></form><?php endif ?>
+          <form method="post" action="<?= site_url('xwatch/device/' . (int) $d['id']) ?>" onsubmit="return confirm('이 브라우저의 키를 지울까요? 그 브라우저의 확장은 서버와 더 이상 동작하지 않습니다.')"><?= csrf_field() ?><input type="hidden" name="action" value="delete"><button class="linkbtn small" type="submit" style="color:var(--red)">키 삭제</button></form>
+        </div>
+        <div class="xd-feats">
+          <?php foreach (XWatch::FEATURES as $k => [$name, $about]): ?>
+            <label title="<?= esc($about) ?>"><input type="checkbox" data-feat="<?= $k ?>"<?= $d['features'][$k] ? ' checked' : '' ?>> <?= esc($name) ?></label>
+          <?php endforeach ?>
+        </div>
+      </div>
+    <?php endforeach ?>
+    <?php if (! $devices): ?><p class="muted small">발급한 키가 없습니다.</p><?php endif ?>
+    <form method="post" action="<?= site_url('xwatch/token') ?>" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><?= csrf_field() ?>
+      <input class="input" name="name" maxlength="60" placeholder="브라우저 이름 (예: 노트북 크롬)" required style="max-width:260px">
+      <button class="btn sm secondary" type="submit">새 키 발급</button></form>
     <p class="muted small" style="margin-top:14px">서버 주소: <code><?= esc(rtrim(base_url(), '/')) ?></code></p>
+    <style>
+      .xd { background: var(--bg); border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; box-shadow: inset 0 0 0 1px var(--separator); }
+      .xd-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+      .xd-head form { margin: 0; }
+      .xd-feats { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 14px; }
+      .xd-feats label { display: inline-flex; gap: 5px; align-items: center; margin: 0; cursor: pointer; }
+    </style>
+    <script>
+      document.querySelectorAll('.xd input[data-feat]').forEach((c) => c.addEventListener('change', async () => {
+        const csrf = MV.csrf(), b = new FormData();
+        b.append('action', 'feature'); b.append('key', c.dataset.feat); b.append('on', c.checked ? '1' : '0');
+        if (csrf) b.append(csrf.name, csrf.hash);
+        try {
+          const r = await (await fetch(<?= json_encode(rtrim(site_url('xwatch/device'), '/')) ?> + '/' + c.closest('.xd').dataset.id, { method: 'POST', body: b, headers: { 'X-Requested-With': 'XMLHttpRequest' } })).json();
+          if (!r.ok) throw new Error();
+        } catch (e) { c.checked = !c.checked; alert('저장하지 못했습니다.'); }
+      }));
+    </script>
   </section>
 
   <section class="set-card">

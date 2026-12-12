@@ -118,3 +118,20 @@
   const start = () => { obs.observe(document.body, { childList: true, subtree: true }); decorate(); };
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 })();
+
+// SAVE switched off for this browser (MV Cut > X 관리 > 크롬 확장 연결): the buttons are hidden
+(() => {
+  const apply = (d) => {
+    const off = !!(d && d.features && d.features.save === false);
+    let st = document.getElementById('mvcutSaveOff');
+    if (off && !st) {
+      st = document.createElement('style'); st.id = 'mvcutSaveOff';
+      st.textContent = '#mvcutSave, #mvcutToast, .mvcut-xsave, .mvcut-fbsave { display: none !important; }';
+      document.documentElement.appendChild(st);
+    } else if (!off && st) st.remove();
+  };
+  try {
+    chrome.storage.local.get('device', (s) => apply(s.device));
+    chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.device) apply(c.device.newValue); });
+  } catch (e) { /* orphaned copy after an update */ }
+})();
