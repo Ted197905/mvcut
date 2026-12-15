@@ -4,20 +4,22 @@ namespace App\Libraries;
 
 /**
  * X account watch: posting cadence (from the Chrome extension) and restriction checks every 10 minutes
- * (rotating probe account / shadowban.yuzurisa.com / banchecker.org)
+ * (rotating probe account / shadowban.yuzurisa.com / shadowbanradar.com / banchecker.org / xautodm.com / taishin-miyamoto.com)
  * (bin/xcheck.py with the probe account's cookies). Times are stored in UTC.
  */
 class XWatch
 {
     public const PROBE = 'xprobe';            // Cookies platform key of the probe account
     public const INTERVAL = 600;              // a check on :00, :10, :20 ... (KST is a whole-hour offset)
-    public const SOURCES  = ['probe' => '부계정', 'yuzurisa' => 'yuzurisa', 'banchecker' => 'banchecker', 'xautodm' => 'xautodm', 'taishin' => 'taishin'];
+    public const SOURCES  = ['probe' => '부계정', 'yuzurisa' => 'yuzurisa', 'shadowbanradar' => 'shadowbanradar', 'banchecker' => 'banchecker', 'xautodm' => 'xautodm', 'taishin' => 'taishin'];
     /** Checkers on trial: their "restricted" verdicts are stored in x_check_diffs, not acted on. */
-    public const TRIAL    = ['xautodm', 'taishin'];
-    private const ROTATION = ['probe', 'yuzurisa', 'banchecker', 'xautodm', 'taishin'];
+    public const TRIAL    = ['shadowbanradar', 'xautodm', 'taishin'];
+    private const ROTATION = ['probe', 'yuzurisa', 'shadowbanradar', 'banchecker', 'xautodm', 'taishin'];
     private const RELEASE_GAP = 60;           // release check: the other checkers, one a minute
     private const YUZURISA   = 'https://shadowban-api.yuzurisa.com:444/';
     private const BANCHECKER = 'https://banchecker.org/api/check-twitter?username=';
+    private const RADAR      = 'https://shadowbanradar.com/en/r/';
+    private const RADAR_FRESH = 3 * 3600;   // the site answers from its own cache; a scan older than this is not a check
     private const XAUTODM    = 'https://xautodm.com/api/shadowban-check';
     private const TAISHIN    = 'https://taishin-miyamoto.com/ShadowBan/api/?screen_name=';
     private const QUOTE_AFTER = 25 * 60;   // seconds from a probe check to the X 인용 대상 search
@@ -330,7 +332,7 @@ class XWatch
 
     /**
      * Checker for the slot that contains $t, rotating every 10 minutes through ROTATION
-     * (probe account, shadowban.yuzurisa.com, banchecker.org, xautodm.com, taishin-miyamoto.com).
+     * (probe account, shadowban.yuzurisa.com, shadowbanradar.com, banchecker.org, xautodm.com, taishin-miyamoto.com).
      */
     public static function sourceAt(int $t): string
     {
@@ -598,6 +600,9 @@ class XWatch
         if ($source === 'yuzurisa') {
             return self::record($watch, self::yuzurisa((string) $watch['handle']));
         }
+        if ($source === 'shadowbanradar') {
+            return self::record($watch, self::shadowbanradar((string) $watch['handle']));
+        }
         if ($source === 'banchecker') {
             return self::record($watch, self::banchecker((string) $watch['handle']));
         }
@@ -760,14 +765,60 @@ class XWatch
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 120, CURLOPT_CONNECTTIMEOUT => 15,
-            CURLOPT_HTTPHEADER => array_merge(['Accept: application/json'], $headers), CURLOPT_USERAGENT => self::UA,
+            CURLOPT_HTTPHEADER => array_merge(preg_grep('/^Accept:/i', $headers) ? [] : ['Accept: application/json'], $headers), CURLOPT_USERAGENT => self::UA,
         ]);
         if ($post !== null) curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $post]);
         $body = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err  = curl_error($ch);
         curl_close($ch);
-        return [$code, is_string($body) ? json_decode($body, true) : null, $err];
+        return [$code, is_string($body) ? json_decode($body, true) : null, $err, is_string($body) ? $body : ''];
+    }
+
+    /**
+     * shadowbanradar.com: the result page /r/<handle> carries its four checks as JSON (verdict pass | fail,
+     * measured) and the time of the scan. The page starts a scan for a handle it has not seen and otherwise
+     * answers from its cache, so a scan older than RADAR_FRESH is recorded as a failed check.
+     */
+    public static function shadowbanradar(string $handle): array
+    {
+        $res = ['ok' => false, 'source' => 'shadowbanradar', 'handle' => $handle];
+        $m = null;
+        for ($try = 0; $try < 2 && ! $m; $try++) {
+            if ($try) sleep(20);   // first visit: the scan is still running
+            [$code, , $err, $body] = self::getJson(self::RADAR . rawurlencode($handle), ['Accept: text/html']);
+            if ($code !== 200) {
+                $res['error'] = 'shadowbanradar ' . ($err !== '' ? $err : 'HTTP ' . $code);
+                return $res;
+            }
+            $page = str_replace('\\"', '"', $body);
+            if (! preg_match('/"checks":(\[\{"id":"search_suggestion_ban".*?\}\]),"scannedAt":"([^"]+)"/s', $page, $m)) $m = null;
+        }
+        $checks = $m ? json_decode($m[1], true) : null;
+        $at     = $m ? strtotime($m[2]) : false;
+        if (! is_array($checks) || ! $at) {
+            $res['error'] = 'shadowbanradar: 결과 없음';
+            return $res;
+        }
+        if ($at < time() - self::RADAR_FRESH) {
+            $res['error'] = 'shadowbanradar: 새로 검사하지 않음 (' . self::kst($at, 'm/d H:i') . ' 결과)';
+            return $res;
+        }
+        $by = [];
+        foreach ($checks as $c) $by[(string) ($c['id'] ?? '')] = $c;
+        $ban = static function (?array $c): array {
+            $v = ($c['measured'] ?? true) === false ? '' : (string) ($c['verdict'] ?? '');
+            return ['ban' => $v === 'pass' ? false : ($v === 'fail' ? true : null), 'note' => (string) ($c['detail'] ?? '')];
+        };
+        $res['ok']         = true;
+        $res['scanned_at'] = gmdate('Y-m-d H:i:s', $at);
+        $res['profile']    = ['exists' => true, 'suspended' => false, 'protected' => false, 'has_tweets' => true];
+        $res['search']     = $ban($by['search_ban'] ?? null);
+        $res['typeahead']  = $ban($by['search_suggestion_ban'] ?? null);
+        $res['ghost']      = $ban($by['ghost_ban'] ?? null);
+        $res['deboost']    = $ban($by['reply_deboosting'] ?? null);
+        $res['raw']        = $checks;
+        return $res;
     }
 
     /**
