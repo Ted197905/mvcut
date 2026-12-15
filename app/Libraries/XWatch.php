@@ -18,7 +18,7 @@ class XWatch
     private const RELEASE_GAP = 60;           // release check: the other checkers, one a minute
     private const YUZURISA   = 'https://shadowban-api.yuzurisa.com:444/';
     private const BANCHECKER = 'https://banchecker.org/api/check-twitter?username=';
-    private const RADAR      = 'https://shadowbanradar.com/en/r/';
+    private const RADAR      = 'https://shadowbanradar.com/r/';
     private const RADAR_FRESH = 3 * 3600;   // the site answers from its own cache; a scan older than this is not a check
     private const XAUTODM    = 'https://xautodm.com/api/shadowban-check';
     private const TAISHIN    = 'https://taishin-miyamoto.com/ShadowBan/api/?screen_name=';
