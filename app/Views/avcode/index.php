@@ -137,7 +137,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const j = kos[used()];
     if (j && j.ko) {
       const sk = new Set(j.skipped || []), ko = j.ko.split('\n').filter(l => !sk.has(l)).join('\n');   // a line left in Japanese is not a translation
-      const t = (line(ko, 'title_ja') || line(ko, 'title')).replace(new RegExp('^' + rows.code + '\\s*', 'i'), '');
+      const cand = [line(ko, 'title_ja'), line(ko, 'title')].filter(Boolean);   // the one with no Japanese left in it first
+      const t = (cand.find(c => !/[\u3040-\u30ff\u4e00-\u9fff]/.test(c)) || cand[0] || '').replace(new RegExp('^' + rows.code + '\\s*', 'i'), '');
       rows.title_ko = t ? rows.code + ' ' + t : '';   // the code in front, as it is
       rows.plot_ko = line(ko, 'description');
     } else { rows.title_ko = ''; rows.plot_ko = ''; }
