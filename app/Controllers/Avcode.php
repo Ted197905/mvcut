@@ -112,16 +112,19 @@ class Avcode extends BaseController
         if (strlen($code) < 3) return $this->response->setStatusCode(400)->setJSON(['error' => '품번을 입력하세요.']);
         $e = rawurlencode($code);
         session_write_close();
+        $r18 = $this->r18($code);
+        // the r18.dev page is addressed by content id (dvd_id= answers 404 for the page, 200 only for /json)
+        $r18Page = 'https://r18.dev/videos/vod/movies/detail/-/' . (! empty($r18['content_id']) ? 'id=' . rawurlencode((string) $r18['content_id']) : "dvd_id=$e") . '/';
         return $this->response->setJSON([
             'code' => $code,
             'frames' => [
                 ['avdbs', sprintf(self::AVDBS, $e)],
-                ['r18.dev', "https://r18.dev/videos/vod/movies/detail/-/dvd_id=$e/"],
+                ['r18.dev', $r18Page],
                 ['Google "' . $code . '"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode('"' . $code . '"')],
                 ['Google "' . $code . ' cover"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode($code . ' cover')],
             ],
             'missav' => $this->missav($code),
-            'r18' => $this->r18($code),
+            'r18' => $r18,
         ]);
     }
 
