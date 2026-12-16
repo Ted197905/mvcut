@@ -373,7 +373,6 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   $('fdAdd').addEventListener('click', async () => { const p = $('fdPath').value.trim(); if (p && await fdDo({ add: p })) $('fdPath').value = ''; });
   $('fdRe').addEventListener('click', () => fdDo({ reindex: true }));
   $('fdList').addEventListener('click', ev => { const b = ev.target.closest('[data-rm]'); if (b) fdDo({ remove: b.dataset.rm }); });
-  api(U.folders).then(fdPaint).catch(() => {});
 
   // ---- 배우 관리
   let acts = [];
@@ -414,7 +413,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       acPut(j.actor, '사진 바꿈');
     } catch (e) { row.querySelector('.avc-st').textContent = '실패: ' + e.message; }
   });
-  acLoad();
+  // after the page's own scripts (MV.csrf comes from app.js, which loads after this block)
+  window.addEventListener('load', () => { api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
 
 })();
 </script>
