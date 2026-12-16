@@ -277,7 +277,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('avcJa').textContent = original(d);
     cover((d.r18 || {}).cover, d.code);
     const r = d.r18 || {}, m = d.missav || {};
-    rows = { code: d.code, cast: (av && av.cast) || [], title_ja: r.title_ja || m.title || '', release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
+    rows = { code: d.code, cast: (av && av.cast) || [], title_ja: (r.title_ja || m.title || '').replace(new RegExp('^\\s*' + d.code + '\\s*', 'i'), ''),   // without the code (missav's title starts with it)
+              release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
     copyRows();
     nfoStart(d.code, (av && av.cast) || [], r.actresses || []);
     trOn(true);
