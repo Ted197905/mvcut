@@ -594,6 +594,17 @@ class Avcode extends BaseController
             $actors[] = ['name' => $name, 'thumb' => preg_match('#^https?://[^\s<>"]{4,400}$#', $thumb) ? $thumb : ''];
         }
         $root = $doc->documentElement;
+        // Plex showed the actors of an NFO that had a <title> and ignored one that had only <actor> (2026-12-16, MIDA-895 against
+        // NSODN-025): a file without a title gets the product code (the video's name when it has none) as its title. A title
+        // typed in Plex itself stays as it is there.
+        if ($root->getElementsByTagName('title')->length === 0) {
+            $base = pathinfo($file, PATHINFO_FILENAME);
+            $code = preg_match('/(?<![A-Za-z])([A-Za-z]{2,6})[-_ ]?(\d{2,5})(?!\d)/', $base, $m) ? strtoupper($m[1]) . '-' . $m[2] : $base;
+            $t = $doc->createElement('title');
+            $t->appendChild($doc->createTextNode($code));
+            $root->insertBefore($t, $root->firstChild);
+        }
+        $doc->xmlStandalone = true;
         foreach (iterator_to_array($root->childNodes) as $n) if ($n->nodeName === 'actor') $root->removeChild($n);
         foreach ($actors as $i => $a) {
             $el = $root->appendChild($doc->createElement('actor'));
