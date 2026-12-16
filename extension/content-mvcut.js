@@ -9,6 +9,7 @@ document.documentElement.dataset.mvcutX = '1';
 document.documentElement.dataset.mvcutXMulti = '1';   // send-to-x takes files[] (up to 4 photos)
 document.documentElement.dataset.mvcutXVersion = chrome.runtime.getManifest().version;
 document.documentElement.dataset.mvcutXReload = '1';   // the page may ask the extension to reload itself from its folder (ext-reload, 1.12.0)
+document.documentElement.dataset.mvcutXAvcode = '1';   // 품번 검색: this browser reads missav and avdbs for the page (1.14.0)
 
 // After an extension reload this copy of the script is orphaned (no chrome.runtime.id, chrome.* throws
 // "Extension context invalidated"): it stays quiet, the live copy bg.js re-injects answers instead, and a page
@@ -35,6 +36,26 @@ window.addEventListener('message', (e) => {
       window.postMessage({ source: 'mvcut-ext', type: 'x-purge-progress', job: String(d.job || ''), done: true, status: 'error',
                            error: '확장이 새로고침되어 이 페이지와 연결이 끊겼습니다. 페이지를 새로고침하세요.' }, location.origin);
     }
+    return;
+  }
+  if (d && d.source === 'mvcut' && d.type === 'avcode') {
+    const back = (o) => window.postMessage({ source: 'mvcut-ext', type: 'avcode-result', req: String(d.req || ''), ...o }, location.origin);
+    try {
+      chrome.runtime.sendMessage({ type: 'avcode', code: String(d.code || '') }).then((r) => {
+        const m = (r && r.missav) || { error: '응답 없음' };
+        if (m.html) {   // parsed here (the service worker has no DOMParser): title, description, "label: value" rows
+          const doc = new DOMParser().parseFromString(m.html, 'text/html');
+          const meta = (n) => ((doc.querySelector('meta[property="' + n + '"],meta[name="' + n + '"]') || {}).content || '').trim();
+          const info = {};
+          doc.querySelectorAll('div.text-secondary').forEach((e) => {
+            const x = e.textContent.replace(/\s+/g, ' ').trim().match(/^([^:：]{1,12})[:：]\s*(.+)$/);
+            if (x && !(x[1] in info)) info[x[1]] = x[2];
+          });
+          const title = ((doc.querySelector('h1') || {}).textContent || '').trim() || meta('og:title');
+          back({ missav: { url: m.url, title, description: meta('og:description'), info, found: !!(title || Object.keys(info).length) }, avdbs: (r && r.avdbs) || null });
+        } else back({ missav: m, avdbs: (r && r.avdbs) || null });
+      }).catch((e) => back({ missav: { error: String(e.message || e) }, avdbs: null }));
+    } catch (err) { back({ missav: { error: '확장이 새로고침되어 연결이 끊겼습니다. 페이지를 새로고침하세요.' }, avdbs: null }); }
     return;
   }
   if (d && d.source === 'mvcut' && d.type === 'ext-reload') {   // an unpacked extension reads its files again: an update without chrome://extensions

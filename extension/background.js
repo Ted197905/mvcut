@@ -135,6 +135,34 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     })();
     return true;
   }
+  // 품번 검색 (MV Cut /avcode): this browser reads the two sites the server cannot (missav: blocked on the server's line;
+  // avdbs: its search answers only to a browser that has been on the site). One request each per search, with the
+  // browser's own cookies; a check page from either site is reported as it is, not worked around.
+  if (msg && msg.type === 'avcode') {
+    const code = String(msg.code || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    const missav = async () => {
+      const r = await fetch('https://missav123.com/dm285/ja/' + code.toLowerCase(), { credentials: 'include' });   // /ja/: the Japanese page wherever the browser is
+      const html = await r.text();
+      if (!r.ok) return { error: 'HTTP ' + r.status + (/Just a moment|cf-chl|challenge-platform/.test(html) ? ' (확인 화면: 크롬에서 missav를 한 번 연 뒤 다시 검색)' : '') };
+      return { url: r.url, html: html.slice(0, 800000) };
+    };
+    const avdbs = async () => {
+      const AV = 'https://www.avdbs.com', kw = encodeURIComponent(code.replace(/-/g, '').toLowerCase());   // "SONE-720" finds nothing there, "sone720" does
+      const opt = { credentials: 'include' };
+      let j = null;
+      try { j = JSON.parse(await (await fetch(AV + '/w2017/api/iux_kwd_srch_log2.php?op=srch&kwd=' + kw, opt)).text()); } catch (e) { /* the check page, not JSON */ }
+      if (!j || !(j.cd > 0) || !j.seq) return { error: 'avdbs 검색 번호를 받지 못함 (크롬에서 avdbs.com을 한 번 연 뒤 다시 검색)' };
+      const search = AV + '/menu/search.php?kwd=' + kw + '&seq=' + j.seq;   // what the site's search button opens
+      const h = await (await fetch(AV + '/w2017/page/search/search_dvd.php?kwd=' + kw + '&seq=' + j.seq, opt)).text();
+      const hits = [...h.matchAll(/dvd_idx\D{1,3}(\d+)/g)];
+      if (!hits.length) return { error: '검색 결과 없음', search };
+      const mine = hits.find((m) => h.slice(m.index, m.index + 1500).toUpperCase().includes(code)) || hits[0];
+      return { url: AV + '/menu/dvd.php?dvd_idx=' + mine[1], search, count: new Set(hits.map((m) => m[1])).size };
+    };
+    const safe = (f) => f().catch((e) => ({ error: String((e && e.message) || e) }));
+    Promise.all([safe(missav), safe(avdbs)]).then(([m, a]) => reply({ ok: true, missav: m, avdbs: a }));
+    return true;
+  }
   // fallback path: some pages block the content script's own fetch
   if (msg && msg.type === 'fetch-file') {
     fetch(msg.url)

@@ -68,7 +68,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 
   // The fields to copy one by one. The translated ones are read back from the translation by their "key:" line.
   const ROWS = [['title_ja', '일본어 제목'], ['title_ko', '번역된 제목'], ['plot_ko', '번역된 줄거리'], ['release_date', 'release_date'],
-                ['actresses_kana', 'actresses.name_kana'], ['directors_kanji', 'directors.name_kanji']];
+                ['actresses_kana', 'actresses.name_kana'], ['directors_kanji', 'directors.name_kanji'], ['avdbs_url', 'avdbs 상세 주소']];
   let rows = {};
   const line = (text, key) => { const l = text.split('\n').find(l => l.startsWith(key + ':')); return l ? l.slice(key.length + 1).trim() : ''; };
   function copyRows() {
@@ -83,6 +83,22 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1500);
   });
 
+  // missav and avdbs through the Chrome extension (1.14.0+): the server cannot read either. Resolves null without it.
+  function viaExt(code) {
+    if (document.documentElement.dataset.mvcutXAvcode !== '1') return Promise.resolve(null);
+    return new Promise(done => {
+      const req = Math.random().toString(36).slice(2);
+      const got = e => {
+        const x = e.data;
+        if (e.source !== window || !x || x.source !== 'mvcut-ext' || x.type !== 'avcode-result' || x.req !== req) return;
+        window.removeEventListener('message', got); clearTimeout(t); done(x);
+      };
+      const t = setTimeout(() => { window.removeEventListener('message', got); done({ missav: { error: '확장 응답 없음 (30초)' }, avdbs: null }); }, 30000);
+      window.addEventListener('message', got);
+      window.postMessage({ source: 'mvcut', type: 'avcode', req, code }, location.origin);
+    });
+  }
+
   function original(d) {
     const out = [];
     const m = d.missav || {};
@@ -90,7 +106,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (m.error) out.push('가져오기 실패: ' + m.error);
     else {
       if (m.title) out.push('title: ' + m.title);
-      if (m.description) out.push('description: ' + m.description);
+      if (m.description) out.push('description: ' + m.description.replace(/\s*\n\s*/g, ' '));   // one line: read back by its key after translation
       for (const [k, v] of Object.entries(m.info || {})) out.push(k + ': ' + v);
       if (!m.found) out.push('정보 없음');
     }
@@ -127,19 +143,28 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcTr').disabled = true;
     $('avcCover').hidden = true; $('avcCopy').hidden = true;
     let d;
+    const ext = viaExt(q.toUpperCase().replace(/[^A-Z0-9-]/g, ''));   // runs beside the server's search
     try {
       const r = await fetch('<?= site_url('avcode/search') ?>?q=' + encodeURIComponent(q), { headers: hdr() });
       d = await r.json();
       if (!r.ok) throw new Error(d.error || r.status);
     } catch (e) { $('avcSt').textContent = '실패: ' + e.message; return; }
-    $('avcSt').textContent = d.code;
+    $('avcSt').textContent = d.code + ' · missav / avdbs 읽는 중...';
+    const x = await ext;
+    $('avcSt').textContent = d.code + (x ? '' : ' · 크롬 확장 없음: missav / avdbs 생략');
+    if (x && x.missav) d.missav = x.missav;
+    const av = x && x.avdbs;
+    if (av) {   // the avdbs box: the work's own page when found, the search (with its number) otherwise
+      const f = d.frames.find(f => f[0] === 'avdbs');
+      if (f) { f[0] = av.url ? 'avdbs' + (av.count > 1 ? ' (결과 ' + av.count + '건 중 품번 일치)' : '') : 'avdbs - ' + av.error; f[1] = av.url || av.search || f[1]; }
+    }
     $('avcFrames').innerHTML = d.frames.map(([t, u, frame]) =>
       `<div class="avc-box"><h3>${esc(t)} <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></h3>` +
       (frame === false ? '' : `<iframe loading="lazy" referrerpolicy="no-referrer" src="<?= site_url('avcode/proxy') ?>?url=${encodeURIComponent(u)}"></iframe>`) + '</div>').join('');
     $('avcJa').textContent = original(d);
     cover((d.r18 || {}).cover, d.code);
     const r = d.r18 || {}, m = d.missav || {};
-    rows = { title_ja: r.title_ja || m.title || '', release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
+    rows = { avdbs_url: (av && av.url) || '', title_ja: r.title_ja || m.title || '', release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
     copyRows();
     $('avcTr').disabled = false;
     translate();

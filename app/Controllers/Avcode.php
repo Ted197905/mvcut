@@ -11,7 +11,7 @@ use App\Libraries\Ops as O;
  */
 class Avcode extends BaseController
 {
-    // avdbs search path is not verified (the site answered empty to an outside fetch); change here if it differs
+    // avdbs: this address only fills the search box. Results need the site's own search call (extension, background.js 'avcode')
     private const AVDBS = 'https://www.avdbs.com/menu/search.php?kwd=%s';
     private const MISSAV = 'https://missav123.com/dm285/ja/%s';
     private const R18_DVD = 'https://r18.dev/videos/vod/movies/detail/-/dvd_id=%s/json';
@@ -122,7 +122,7 @@ class Avcode extends BaseController
         return $this->response->setJSON([
             'code' => $code,
             'frames' => [
-                ['avdbs', sprintf(self::AVDBS, $e)],
+                ['avdbs', sprintf(self::AVDBS, $e), false],   // link only: the extension gives the page the detail address
                 ['r18.dev', $r18Page],
                 ['Google "' . $code . '"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode('"' . $code . '"'), false],   // false: link only (Google Images needs its own scripts and origin, the proxy shows nothing)
                 ['Google "' . $code . ' cover"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode($code . ' cover'), false],
