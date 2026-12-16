@@ -133,12 +133,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const my = ++seq;
     $('avcKo').textContent = '번역 중... (모델을 올리는 데 1~2분 걸릴 수 있습니다)';
     try {
-      const r = await fetch('<?= site_url('avcode/translate') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ text }) });
+      const r = await fetch('<?= site_url('avcode/translate') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ text, code: rows.code || '' }) });
       const j = await r.json();
-      if (my === seq) $('avcKo').textContent = j.ko || ('번역 실패: ' + (j.error || r.status));
-      if (my === seq && j.ko) { const t = (line(j.ko, 'title_ja') || line(j.ko, 'title')).replace(new RegExp('^' + rows.code + '\\s*', 'i'), '');
+      if (my === seq) $('avcKo').textContent = j.ko ? j.ko + ((j.skipped || []).length ? '\n\n[번역 못 한 줄 ' + j.skipped.length + '개: 원문 그대로 둠]\n' + j.skipped.join('\n') : '') : ('번역 실패: ' + (j.error || r.status));
+      if (my === seq && j.ko) { const sk = new Set(j.skipped || []), ko = j.ko.split('\n').filter(l => !sk.has(l)).join('\n');   // a line left in Japanese is not a translation
+        const t = (line(ko, 'title_ja') || line(ko, 'title')).replace(new RegExp('^' + rows.code + '\\s*', 'i'), '');
         rows.title_ko = t ? rows.code + ' ' + t : '';   // the code in front, as it is
-        rows.plot_ko = line(j.ko, 'description'); copyRows(); }
+        rows.plot_ko = line(ko, 'description'); copyRows(); }
     } catch (e) { if (my === seq) $('avcKo').textContent = '번역 실패: ' + e.message; }
   }
 
