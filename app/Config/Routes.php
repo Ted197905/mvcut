@@ -218,6 +218,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('', 'Avcode::index');
         $routes->get('search', 'Avcode::search');
         $routes->get('proxy', 'Avcode::proxy');
+        $routes->get('image', 'Avcode::image');
         $routes->post('translate', 'Avcode::translate');
     });
 

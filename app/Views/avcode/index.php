@@ -13,6 +13,15 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-frames .avc-box { padding: 8px; }
 .avc-frames h3 { display: flex; gap: 8px; align-items: baseline; }
 .avc-frames h3 a { font-weight: 400; color: var(--blue); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avc-cover { margin-bottom: 12px; }
+.avc-cover[hidden] { display: none; }
+.avc-crop { position: relative; display: inline-block; max-width: 100%; line-height: 0; touch-action: none; user-select: none; cursor: crosshair; }
+.avc-crop img { max-width: 100%; max-height: 70vh; border-radius: 8px; -webkit-user-drag: none; }
+.avc-sel { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgba(0,0,0,.5); cursor: move; box-sizing: border-box; }
+.avc-sel i { position: absolute; width: 16px; height: 16px; background: #fff; border: 1px solid #0006; border-radius: 50%; }
+.avc-sel i[data-h=nw] { left: -9px; top: -9px; cursor: nwse-resize; } .avc-sel i[data-h=ne] { right: -9px; top: -9px; cursor: nesw-resize; }
+.avc-sel i[data-h=sw] { left: -9px; bottom: -9px; cursor: nesw-resize; } .avc-sel i[data-h=se] { right: -9px; bottom: -9px; cursor: nwse-resize; }
+.avc-cropwrap { overflow: hidden; border-radius: 8px; display: inline-block; max-width: 100%; }
 .avc-frames iframe { width: 100%; height: 640px; border: 0; border-radius: 10px; background: #fff; }
 </style>
 <main class="avc">
@@ -26,6 +35,16 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   <div class="avc-info">
     <div class="avc-box"><h3>원문 (missav / r18.dev)</h3><pre id="avcJa">-</pre></div>
     <div class="avc-box"><h3>번역 (Gemma4)</h3><pre id="avcKo">-</pre></div>
+  </div>
+  <div class="avc-box avc-cover" id="avcCover" hidden>
+    <h3>표지 (r18.dev) <span class="avc-st" id="avcCropSt"></span></h3>
+    <div class="avc-bar">
+      <button class="btn secondary" type="button" data-crop="all">전체</button>
+      <button class="btn secondary" type="button" data-crop="front">앞표지</button>
+      <button class="btn secondary" type="button" data-crop="back">뒷표지</button>
+      <button class="btn" type="button" id="avcSave">잘라서 다운로드</button>
+    </div>
+    <div class="avc-cropwrap"><div class="avc-crop" id="avcCrop"><img id="avcImg" alt="" draggable="false"><div class="avc-sel" id="avcSel"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div></div>
   </div>
   <div class="avc-frames" id="avcFrames"></div>
 </main>
@@ -77,6 +96,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcTr').disabled = true;
+    $('avcCover').hidden = true;
     let d;
     try {
       const r = await fetch('<?= site_url('avcode/search') ?>?q=' + encodeURIComponent(q), { headers: hdr() });
@@ -88,10 +108,62 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       `<div class="avc-box"><h3>${esc(t)} <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></h3>` +
       (frame === false ? '' : `<iframe loading="lazy" referrerpolicy="no-referrer" src="<?= site_url('avcode/proxy') ?>?url=${encodeURIComponent(u)}"></iframe>`) + '</div>').join('');
     $('avcJa').textContent = original(d);
+    cover((d.r18 || {}).cover, d.code);
     $('avcTr').disabled = false;
     translate();
   });
   $('avcTr').addEventListener('click', translate);
+  // Cover crop: sel = {x, y, w, h} as fractions of the picture, so it survives resizing of the page
+  let sel = { x: 0, y: 0, w: 1, h: 1 }, code = '';
+  const FRONT = 0.472;   // DVD jacket scan: back | spine | front; the front is about the right 47%
+  const PRESET = { all: [0, 0, 1, 1], front: [1 - FRONT, 0, FRONT, 1], back: [0, 0, FRONT, 1] };
+  function draw() {
+    const s = $('avcSel').style, im = $('avcImg');
+    s.left = sel.x * 100 + '%'; s.top = sel.y * 100 + '%'; s.width = sel.w * 100 + '%'; s.height = sel.h * 100 + '%';
+    $('avcCropSt').textContent = im.naturalWidth ? Math.round(sel.w * im.naturalWidth) + ' x ' + Math.round(sel.h * im.naturalHeight) + ' px' : '';
+  }
+  function cover(url, c) {
+    code = c;
+    $('avcCover').hidden = !url;
+    if (!url) return;
+    sel = { x: 0, y: 0, w: 1, h: 1 };
+    $('avcImg').onload = draw;
+    $('avcImg').src = '<?= site_url('avcode/image') ?>?url=' + encodeURIComponent(url);
+  }
+  document.querySelectorAll('[data-crop]').forEach(b => b.addEventListener('click', () => {
+    const [x, y, w, h] = PRESET[b.dataset.crop]; sel = { x, y, w, h }; draw();
+  }));
+  // drag inside the box moves it, a corner resizes it, a drag on the picture outside draws a new box
+  $('avcCrop').addEventListener('pointerdown', ev => {
+    const box = $('avcCrop').getBoundingClientRect(), MIN = 0.03;
+    const at = e => [Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)), Math.min(1, Math.max(0, (e.clientY - box.top) / box.height))];
+    const [px, py] = at(ev), s0 = { ...sel };
+    const h = ev.target.dataset.h, mode = h ? 'size' : ev.target === $('avcSel') ? 'move' : 'new';
+    // the corner that stays put while sizing
+    const ax = mode === 'new' ? px : h && h[1] === 'w' ? s0.x + s0.w : s0.x, ay = mode === 'new' ? py : h && h[0] === 'n' ? s0.y + s0.h : s0.y;
+    ev.preventDefault();
+    $('avcCrop').setPointerCapture(ev.pointerId);
+    const move = e => {
+      const [x, y] = at(e);
+      if (mode === 'move') sel = { ...s0, x: Math.min(1 - s0.w, Math.max(0, s0.x + x - px)), y: Math.min(1 - s0.h, Math.max(0, s0.y + y - py)) };
+      else sel = { x: Math.min(ax, x), y: Math.min(ay, y), w: Math.max(MIN, Math.abs(x - ax)), h: Math.max(MIN, Math.abs(y - ay)) };
+      draw();
+    };
+    const up = () => { $('avcCrop').removeEventListener('pointermove', move); $('avcCrop').removeEventListener('pointerup', up); $('avcCrop').removeEventListener('pointercancel', up); };
+    $('avcCrop').addEventListener('pointermove', move); $('avcCrop').addEventListener('pointerup', up); $('avcCrop').addEventListener('pointercancel', up);
+  });
+  $('avcSave').addEventListener('click', () => {
+    const im = $('avcImg');
+    if (!im.naturalWidth) return;
+    const w = Math.round(sel.w * im.naturalWidth), h = Math.round(sel.h * im.naturalHeight);
+    const cv = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    cv.getContext('2d').drawImage(im, Math.round(sel.x * im.naturalWidth), Math.round(sel.y * im.naturalHeight), w, h, 0, 0, w, h);
+    cv.toBlob(b => {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(b), download: (code || 'cover') + '.jpg' });
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }, 'image/jpeg', 0.95);
+  });
+
 })();
 </script>
 <?= $this->endSection() ?>

@@ -102,7 +102,7 @@ class Avcode extends BaseController
         };
         $walk('', $d);
         return ['content_id' => $d['content_id'] ?? '', 'release_date' => $d['release_date'] ?? '', 'runtime' => $d['runtime_mins'] ?? ($d['runtime_minutes'] ?? ''),
-                'ja' => array_keys($ja)];
+                'cover' => (string) ($d['jacket_full_url'] ?? ($d['images']['jacket_image']['large2'] ?? '')), 'ja' => array_keys($ja)];
     }
 
     /** GET /avcode/search?q=NNPJ-567 */
@@ -145,6 +145,18 @@ class Avcode extends BaseController
         $base = '<base href="' . esc($final, 'attr') . '" target="_blank">';
         $html = preg_match('#<head\b[^>]*>#i', $html) ? preg_replace('#(<head\b[^>]*>)#i', '$1' . $base, $html, 1) : $base . $html;
         return $this->response->setStatusCode($st ?: 200)->setContentType('text/html; charset=UTF-8')->setBody($html);
+    }
+
+    /** GET /avcode/image?url= - the cover from DMM's picture host, served from here so the page's canvas may crop and save it */
+    public function image()
+    {
+        $url = (string) $this->request->getGet('url');
+        if (! preg_match('#^https://pics\.dmm\.co\.jp/[\w./-]+\.(jpe?g|png|webp)$#i', $url)) return $this->response->setStatusCode(400)->setBody('허용되지 않은 주소');
+        session_write_close();
+        [$st, $body, , $err] = self::get($url);
+        $type = $body !== '' ? (string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($body) : '';
+        if ($st !== 200 || ! str_starts_with($type, 'image/')) return $this->response->setStatusCode(502)->setBody('가져오기 실패: ' . esc($err ?: "HTTP $st"));
+        return $this->response->setContentType($type)->setHeader('Cache-Control', 'private, max-age=86400')->setBody($body);
     }
 
     /** POST /avcode/translate JSON {text} -> {ko} with the Gemma4 chat model */
