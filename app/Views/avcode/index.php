@@ -9,6 +9,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-box { background: var(--bg-elev); box-shadow: var(--shadow-sm); border-radius: 14px; padding: 12px 14px; min-width: 0; }
 .avc-box h3 { margin: 0 0 8px; font-size: 13px; color: var(--label2); font-weight: 600; }
 .avc-box pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; line-height: 1.6; max-height: 360px; overflow: auto; }
+.avc-pick { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .avc-frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
 .avc-frames .avc-box { padding: 8px; }
 .avc-frames h3 { display: flex; gap: 8px; align-items: baseline; }
@@ -44,7 +45,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   </form>
   <div class="avc-info">
     <div class="avc-box"><h3>원문 (missav / r18.dev)</h3><pre id="avcJa">-</pre></div>
-    <div class="avc-box"><h3>번역 (Gemma4)</h3><pre id="avcKo">-</pre></div>
+    <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="gemma" checked> 번역 (Gemma4) - 복사에 사용</label></h3><pre id="avcKo">-</pre></div>
+    <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="tg"> 번역 (TranslateGemma 12B) - 복사에 사용</label></h3><pre id="avcKoTg">-</pre></div>
   </div>
   <div class="avc-box avc-copy" id="avcCopy" hidden>
     <h3>복사 (누르면 그 항목만 복사)</h3>
@@ -127,20 +129,39 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     return out.join('\n');
   }
 
+  // Both models translate, one after the other (each pushes the other out of memory); the picked one fills the copy rows.
+  const KO = { gemma: 'avcKo', tg: 'avcKoTg' };
+  let kos = {};
+  const used = () => document.querySelector('[name=avcUse]:checked').value;
+  function useKo() {
+    const j = kos[used()];
+    if (j && j.ko) {
+      const sk = new Set(j.skipped || []), ko = j.ko.split('\n').filter(l => !sk.has(l)).join('\n');   // a line left in Japanese is not a translation
+      const t = (line(ko, 'title_ja') || line(ko, 'title')).replace(new RegExp('^' + rows.code + '\\s*', 'i'), '');
+      rows.title_ko = t ? rows.code + ' ' + t : '';   // the code in front, as it is
+      rows.plot_ko = line(ko, 'description');
+    } else { rows.title_ko = ''; rows.plot_ko = ''; }
+    copyRows();
+  }
+  document.querySelectorAll('[name=avcUse]').forEach(r => r.addEventListener('change', useKo));
   async function translate() {
     const text = $('avcJa').textContent.trim();
     if (!text || text === '-') return;
     const my = ++seq;
-    $('avcKo').textContent = '번역 중... (모델을 올리는 데 1~2분 걸릴 수 있습니다)';
-    try {
-      const r = await fetch('<?= site_url('avcode/translate') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ text, code: rows.code || '' }) });
-      const j = await r.json();
-      if (my === seq) $('avcKo').textContent = j.ko ? j.ko + ((j.skipped || []).length ? '\n\n[번역 못 한 줄 ' + j.skipped.length + '개: 원문 그대로 둠]\n' + j.skipped.join('\n') : '') : ('번역 실패: ' + (j.error || r.status));
-      if (my === seq && j.ko) { const sk = new Set(j.skipped || []), ko = j.ko.split('\n').filter(l => !sk.has(l)).join('\n');   // a line left in Japanese is not a translation
-        const t = (line(ko, 'title_ja') || line(ko, 'title')).replace(new RegExp('^' + rows.code + '\\s*', 'i'), '');
-        rows.title_ko = t ? rows.code + ' ' + t : '';   // the code in front, as it is
-        rows.plot_ko = line(ko, 'description'); copyRows(); }
-    } catch (e) { if (my === seq) $('avcKo').textContent = '번역 실패: ' + e.message; }
+    kos = {};
+    $(KO.gemma).textContent = '번역 중... (모델을 올리는 데 1~2분 걸릴 수 있습니다)';
+    $(KO.tg).textContent = 'Gemma4 번역이 끝나면 시작합니다';
+    for (const model of ['gemma', 'tg']) {
+      if (my !== seq) return;
+      if (model === 'tg') $(KO.tg).textContent = '번역 중... (모델을 바꿔 올립니다)';
+      try {
+        const r = await fetch('<?= site_url('avcode/translate') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ text, code: rows.code || '', model }) });
+        const j = await r.json();
+        if (my !== seq) return;
+        $(KO[model]).textContent = j.ko ? j.ko + ((j.skipped || []).length ? '\n\n[번역 못 한 줄 ' + j.skipped.length + '개: 원문 그대로 둠]\n' + j.skipped.join('\n') : '') : ('번역 실패: ' + (j.error || r.status));
+        if (j.ko) { kos[model] = j; useKo(); }
+      } catch (e) { if (my === seq) $(KO[model]).textContent = '번역 실패: ' + e.message; }
+    }
   }
 
   $('avcForm').addEventListener('submit', async ev => {
@@ -148,7 +169,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const q = $('avcQ').value.trim();
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
-    $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcTr').disabled = true;
+    $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; $('avcTr').disabled = true; ++seq;
     $('avcCover').hidden = true; $('avcCopy').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
     let d;
     const ext = viaExt(q.toUpperCase().replace(/[^A-Z0-9-]/g, ''));   // runs beside the server's search

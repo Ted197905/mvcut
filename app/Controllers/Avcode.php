@@ -160,6 +160,9 @@ class Avcode extends BaseController
         return $this->response->setContentType($type)->setHeader('Cache-Control', 'private, max-age=86400')->setBody($body);
     }
 
+    private const TG = ['model' => 'translategemma:12b', 'tg' => true];
+    private const TG_PROMPT = "You are a professional Japanese (ja) to Korean (ko) translator. Your goal is to accurately convey the meaning and nuances of the original Japanese text while adhering to Korean grammar, vocabulary, and cultural sensitivities.\nProduce only the Korean translation, without any additional explanations or commentary. Please translate the following Japanese text into Korean:\n\n\n";
+
     /** One Ollama chat, read as a stream so an aborted answer keeps what was written: [text, error, seconds] */
     private static function ask(array $m, string $text, float $temp, float $left): array
     {
@@ -171,6 +174,10 @@ class Avcode extends BaseController
             ],
             'options' => ['temperature' => $temp, 'repeat_penalty' => 1.15, 'num_ctx' => 8192, 'num_predict' => 1500] + (isset($m['num_gpu']) ? ['num_gpu' => $m['num_gpu']] : []),
         ];
+        if (! empty($m['tg'])) {   // TranslateGemma: its own request form (one user message), no "think" switch
+            $payload = ['model' => $m['model'], 'stream' => true, 'keep_alive' => (O::HOLD_AFTER / 60) . 'm',
+                        'messages' => [['role' => 'user', 'content' => self::TG_PROMPT . $text]], 'options' => ['temperature' => $temp, 'num_predict' => 800]];
+        }
         $buf = $ko = $oerr = '';
         $line = static function (string $l) use (&$ko, &$oerr): void {
             $j = json_decode($l, true);
@@ -195,7 +202,7 @@ class Avcode extends BaseController
     }
 
     /**
-     * POST /avcode/translate JSON {text, code} -> {ko, skipped[]} with the Gemma4 chat model.
+     * POST /avcode/translate JSON {text, code, model: gemma | tg} -> {ko, skipped[]} with Gemma4 or TranslateGemma 12B.
      * Gemma4 (this build) falls into repeating one token on some words (2026-12-16: "ファビュラスな" -> "으로으로...", the
      * same place every time) and Ollama aborts the answer ("token repeat limit reached"). So: the lines finished before
      * the abort are kept, the line it broke on is tried once more alone with other sampling, left in Japanese if that
@@ -206,7 +213,8 @@ class Avcode extends BaseController
         $in = $this->request->getJSON(true) ?: [];
         $text = mb_substr(trim((string) ($in['text'] ?? '')), 0, 12000);
         if ($text === '') return $this->response->setStatusCode(400)->setJSON(['error' => '번역할 내용이 없습니다.']);
-        $m = Qwen::MODELS['gemma'];
+        $tg = ($in['model'] ?? '') === 'tg';   // the page asks for both and the user picks
+        $m = $tg ? self::TG : Qwen::MODELS['gemma'];
         session_write_close();
         set_time_limit(0);
         O::hold();   // like the chat pages: the automatic work waits and its models leave the GPU
@@ -218,6 +226,28 @@ class Avcode extends BaseController
         $t0 = microtime(true);
         $fail = '';
         $budget = static fn (): float => 270 - (microtime(true) - $t0);   // nginx gives up at 300 s
+        // TranslateGemma translates whatever it is given, keys too, so it gets one value at a time (only those with Japanese
+        // in them; the same value once)
+        if ($tg) {
+            $done = [];
+            foreach ($src as $l) {
+                $pos++;
+                $k = preg_match('/^([^:：]{1,40}[:：]\s*)(.*)$/u', $l, $x) ? $x[1] : '';
+                $v = $k !== '' ? $x[2] : $l;
+                if (! preg_match('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u', $v)) { $out[] = $l; continue; }
+                if (! isset($done[$v])) {
+                    if ($budget() < 15) { $skipped[] = $l; $out[] = $l; continue; }
+                    [$ko, $err, $sec] = self::ask($m, $v, 0.2, $budget());
+                    $ko = trim(preg_replace('/\s*\n\s*/u', ' ', trim($ko)));
+                    $rounds[] = ['from' => $pos - 1, 'asked' => 1, 'kept' => (int) ($err === '' && $ko !== ''), 'sec' => $sec, 'error' => $err];
+                    if ($ko === '' && $err !== '' && ! $out) { $fail = $err; break; }   // Ollama itself is not answering
+                    $done[$v] = $err === '' ? $ko : '';
+                }
+                if ($done[$v] === '') { $skipped[] = $l; $out[] = $l; } else $out[] = $k . $done[$v];
+            }
+            if ($fail !== '') $out = [];
+            $pos = count($src);
+        }
         while ($pos < count($src) && count($rounds) < 12 && $budget() > 30) {
             [$ko, $err, $sec] = self::ask($m, implode("\n", array_slice($src, $pos)), 0.2, $budget());
             $got = explode("\n", rtrim($ko));
@@ -248,10 +278,10 @@ class Avcode extends BaseController
         for (; $pos < count($src) && $out; $pos++) { $skipped[] = $src[$pos]; $out[] = $src[$pos]; }   // out of time or rounds: the rest stays as it is
         O::hold();
         @file_put_contents(WRITEPATH . 'logs/avcode-translate.log', json_encode([
-            'at' => date('Y-m-d H:i:s'), 'code' => mb_substr((string) ($in['code'] ?? ''), 0, 20), 'lines' => count($src), 'chars' => mb_strlen($text),
+            'at' => date('Y-m-d H:i:s'), 'model' => $m['model'], 'code' => mb_substr((string) ($in['code'] ?? ''), 0, 20), 'lines' => count($src), 'chars' => mb_strlen($text),
             'sec' => round(microtime(true) - $t0, 1), 'rounds' => $rounds, 'skipped' => $skipped, 'fail' => $fail,
         ], JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND | LOCK_EX);
-        if (! $out) return $this->response->setStatusCode(502)->setJSON(['error' => 'Gemma4: ' . ($fail ?: '빈 응답')]);
+        if (! $out) return $this->response->setStatusCode(502)->setJSON(['error' => ($tg ? 'TranslateGemma: ' : 'Gemma4: ') . ($fail ?: '빈 응답')]);
         return $this->response->setJSON(['ko' => implode("\n", $out), 'skipped' => $skipped]);
     }
 }
