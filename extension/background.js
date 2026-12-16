@@ -158,7 +158,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const hits = [...h.matchAll(/dvd_idx\D{1,3}(\d+)/g)];
       if (!hits.length) return { error: '검색 결과 없음', search };
       const mine = hits.find((m) => h.slice(m.index, m.index + 1500).toUpperCase().includes(code)) || hits[0];
-      return { url: AV + '/menu/dvd.php?dvd_idx=' + mine[1], search, count: new Set(hits.map((m) => m[1])).size };
+      const url = AV + '/menu/dvd.php?dvd_idx=' + mine[1];
+      // the work's page: the names under "출연" (<a class='cast ...'>#이름</a>), as avdbs writes them in Korean
+      let cast = [];
+      try {
+        const d = await (await fetch(url, opt)).text();
+        cast = [...new Set([...d.matchAll(/<a class=['"]cast[^'"]*['"][^>]*>\s*#?([^<]+)<\/a>/g)].map((m) => m[1].trim()).filter(Boolean))];
+      } catch (e) { /* the address is still good */ }
+      return { url, search, cast, count: new Set(hits.map((m) => m[1])).size };
     };
     const safe = (f) => f().catch((e) => ({ error: String((e && e.message) || e) }));
     Promise.all([safe(missav), safe(avdbs)]).then(([m, a]) => reply({ ok: true, missav: m, avdbs: a }));

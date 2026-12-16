@@ -75,12 +75,14 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 
   // The fields to copy one by one. The translated ones are read back from the translation by their "key:" line.
   const ROWS = [['code', '품번'], ['title_ja', '일본어 제목'], ['title_ko', '번역된 제목'], ['plot_ko', '번역된 줄거리'], ['release_date', 'release_date'],
-                ['actresses_kana', 'actresses.name_kana'], ['directors_kanji', 'directors.name_kanji'], ['avdbs_url', 'avdbs 상세 주소']];
+                ['actresses_kana', 'actresses.name_kana'], ['directors_kanji', 'directors.name_kanji']];
   let rows = {};
   const line = (text, key) => { const l = text.split('\n').find(l => l.startsWith(key + ':')); return l ? l.slice(key.length + 1).trim() : ''; };
   function copyRows() {
     $('avcCopy').hidden = false;
-    $('avcRows').innerHTML = ROWS.map(([k, label]) =>
+    const cast = rows.cast || [];   // one row for each name on the avdbs page
+    cast.forEach((n, i) => { rows['cast' + i] = n; });
+    $('avcRows').innerHTML = ROWS.concat(cast.map((n, i) => ['cast' + i, '출연 (avdbs)' + (cast.length > 1 ? ' ' + (i + 1) : '')])).map(([k, label]) =>
       `<button type="button" class="avc-row" data-k="${k}"${rows[k] ? '' : ' disabled'}><b>${esc(label)}</b><span>${esc(rows[k] || '-')}</span></button>`).join('');
   }
   $('avcRows').addEventListener('click', async ev => {
@@ -203,7 +205,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('avcJa').textContent = original(d);
     cover((d.r18 || {}).cover, d.code);
     const r = d.r18 || {}, m = d.missav || {};
-    rows = { code: d.code, avdbs_url: (av && av.url) || '', title_ja: r.title_ja || m.title || '', release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
+    rows = { code: d.code, cast: (av && av.cast) || [], title_ja: r.title_ja || m.title || '', release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
     copyRows();
     $('avcTr').disabled = false;
     translate();
