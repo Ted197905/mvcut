@@ -113,7 +113,9 @@ class Avcode extends BaseController
         return ['title_ja' => (string) ($d['title_ja'] ?? ''), 'actresses_kana' => $names($d['actresses'] ?? [], 'name_kana'),
                 'directors_kanji' => $names($d['directors'] ?? [], 'name_kanji'),
                 'content_id' => $d['content_id'] ?? '', 'release_date' => $d['release_date'] ?? '', 'runtime' => $d['runtime_mins'] ?? ($d['runtime_minutes'] ?? ''),
-                'cover' => (string) ($d['jacket_full_url'] ?? ($d['images']['jacket_image']['large2'] ?? '')), 'ja' => array_keys($ja)];
+                'cover' => (string) ($d['jacket_full_url'] ?? ($d['images']['jacket_image']['large2'] ?? '')), 'ja' => array_keys($ja),
+                'actresses' => array_values(array_map(static fn ($a) => ['kanji' => (string) ($a['name_kanji'] ?? ''), 'kana' => (string) ($a['name_kana'] ?? ''),
+                    'romaji' => (string) ($a['name_romaji'] ?? ''), 'image' => trim((string) ($a['image_url'] ?? ''))], array_filter((array) ($d['actresses'] ?? []), 'is_array')))];
     }
 
     /** GET /avcode/search?q=NNPJ-567 */
@@ -301,10 +303,13 @@ class Avcode extends BaseController
         if (! $out) return $this->response->setStatusCode(502)->setJSON(['error' => ($tg ? 'TranslateGemma: ' : 'Gemma4: ') . ($fail ?: '빈 응답')]);
         return $this->response->setJSON(['ko' => implode("\n", $out), 'skipped' => $skipped]);
     }
-    // ---- 폴더 NFO: the actors of each video in a folder of this PC, kept in <video name>.nfo (Kodi form; Plex 1.43.1+ reads it)
+    // ---- NFO: the actors of a video, kept in <video name>.nfo beside it (Kodi form; Plex 1.43.1+ reads it). The videos are
+    // looked up by product code in the folders registered here (they lie in several places); the actors come from the
+    // table av_actors (matched by the names avdbs gives, made when missing), whose photos this site serves.
 
     private const VIDEO = ['mp4', 'mkv', 'avi', 'wmv', 'mov', 'm4v', 'ts', 'mpg', 'iso', 'webm'];
     private const ACTOR_IMG = 'https://pics.dmm.co.jp/mono/actjpgs/';
+    private const INDEX_AGE = 1800;   // the list of videos is read again when older than this (or on "다시 읽기")
 
     /** "T:\dir\x" or "/mnt/t/dir/x" -> the real path, only inside a Windows drive of this PC (/mnt/<letter>/) */
     private static function drive(string $p): ?string
@@ -315,10 +320,10 @@ class Avcode extends BaseController
         return $r !== false && preg_match('#^/mnt/[a-z](/|$)#', $r) ? $r : null;
     }
 
-    /** the product code in a file name: letters, hyphen, number ("abw296", "ABW-296", "abw_296") */
-    private static function codeIn(string $name): string
+    /** /mnt/t/a/b -> T:\a\b, as the user knows it */
+    private static function win(string $p): string
     {
-        return preg_match('/(?<![A-Za-z])([A-Za-z]{2,6})[-_ ]?(\d{2,5})(?!\d)/', $name, $m) ? strtoupper($m[1]) . '-' . $m[2] : '';
+        return preg_match('#^/mnt/([a-z])(/.*)?$#', $p, $m) ? strtoupper($m[1]) . ':' . str_replace('/', '\\', $m[2] ?? '\\') : $p;
     }
 
     private static function nfoPath(string $video): string
@@ -345,57 +350,192 @@ class Avcode extends BaseController
         return [$doc, $actors];
     }
 
-    /** GET /avcode/folder?path= -> the videos under it (3 levels), each with its code and what its .nfo says */
-    public function folder()
+    private static function store(string $name, ?array $set = null): array
     {
-        $dir = self::drive((string) $this->request->getGet('path'));
-        if ($dir === null || ! is_dir($dir)) return $this->response->setStatusCode(400)->setJSON(['error' => '폴더를 찾을 수 없습니다 (이 PC 드라이브의 경로만: 예 T:\\영상)']);
-        session_write_close();
-        $files = [];
-        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
-        $it->setMaxDepth(3);
-        foreach ($it as $f) {
-            if (! $f->isFile() || ! in_array(strtolower($f->getExtension()), self::VIDEO, true)) continue;
-            $path = $f->getPathname();
-            $nfo = self::nfoPath($path);
-            [$doc, $actors] = self::nfoRead($nfo);
-            $files[] = ['file' => $path, 'name' => ltrim(substr($path, strlen($dir)), '/'), 'code' => self::codeIn($f->getBasename('.' . $f->getExtension())),
-                        'nfo' => is_file($nfo), 'bad' => $doc === null, 'actors' => $actors];
-            if (count($files) >= 1000) break;
-        }
-        usort($files, static fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
-        return $this->response->setJSON(['dir' => $dir, 'files' => $files]);
+        $f = WRITEPATH . 'avcode-' . $name . '.json';
+        if ($set !== null) { file_put_contents($f, json_encode($set, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX); return $set; }
+        $j = is_file($f) ? json_decode((string) file_get_contents($f), true) : null;
+        return is_array($j) ? $j : [];
     }
 
-    /** GET /avcode/cast?q=ABW-296 -> the actresses r18.dev lists (names and DMM's photo address) */
-    public function cast()
+    /** every video under the registered folders: ['built' => time, 'files' => [paths]] (kept in a file; 9p listing is slow) */
+    private static function videoIndex(bool $fresh = false): array
+    {
+        $ix = self::store('index');
+        if (! $fresh && isset($ix['built']) && time() - $ix['built'] < self::INDEX_AGE) return $ix;
+        $files = [];
+        foreach (self::store('folders') as $dir) {
+            if (! is_dir($dir)) continue;
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
+            $it->setMaxDepth(6);
+            foreach ($it as $f) {
+                if ($f->isFile() && in_array(strtolower($f->getExtension()), self::VIDEO, true)) $files[] = $f->getPathname();
+                if (count($files) >= 100000) break 2;
+            }
+        }
+        return self::store('index', ['built' => time(), 'files' => $files]);
+    }
+
+    private function foldersOut(array $ix): array
+    {
+        return ['folders' => array_map(static fn ($d) => ['path' => $d, 'show' => self::win($d), 'ok' => is_dir($d)], self::store('folders')),
+                'videos' => count($ix['files'] ?? []), 'built' => isset($ix['built']) ? date('m-d H:i', $ix['built']) : ''];
+    }
+
+    /** GET /avcode/folders -> the registered folders. POST JSON {add: path} | {remove: path} | {reindex: true} */
+    public function folders()
+    {
+        session_write_close();
+        if ($this->request->getMethod() !== 'POST') return $this->response->setJSON($this->foldersOut(self::store('index')));
+        $in = $this->request->getJSON(true) ?: [];
+        $list = self::store('folders');
+        if (isset($in['add'])) {
+            $dir = self::drive((string) $in['add']);
+            if ($dir === null || ! is_dir($dir)) return $this->response->setStatusCode(400)->setJSON(['error' => '폴더를 찾을 수 없습니다 (이 PC 드라이브의 경로만: 예 T:\\영상)']);
+            if (! in_array($dir, $list, true)) $list[] = $dir;
+        }
+        if (isset($in['remove'])) $list = array_values(array_filter($list, static fn ($d) => $d !== (string) $in['remove']));
+        self::store('folders', $list);
+        set_time_limit(300);
+        return $this->response->setJSON($this->foldersOut(self::videoIndex(true)));
+    }
+
+    /** GET /avcode/files?q=ABW-296 -> the videos whose name has the code ("abw296", "ABW-296", "abw_296"), with what their .nfo says */
+    public function files()
     {
         $code = self::code((string) $this->request->getGet('q'));
         if (strlen($code) < 3) return $this->response->setStatusCode(400)->setJSON(['error' => '품번 없음']);
         session_write_close();
-        $d = self::r18data($code);
-        if (isset($d['error'])) return $this->response->setJSON(['code' => $code, 'actresses' => [], 'error' => 'r18.dev: ' . $d['error']]);
-        $list = [];
-        foreach ((array) ($d['actresses'] ?? []) as $a) {
-            if (! is_array($a)) continue;
-            $img = trim((string) ($a['image_url'] ?? ''));
-            $list[] = ['kanji' => (string) ($a['name_kanji'] ?? ''), 'kana' => (string) ($a['name_kana'] ?? ''), 'romaji' => (string) ($a['name_romaji'] ?? ''),
-                       'image' => $img === '' ? '' : (str_starts_with($img, 'http') ? $img : self::ACTOR_IMG . $img)];
+        set_time_limit(300);
+        [$head, $num] = array_pad(explode('-', $code, 2), 2, '');
+        $re = '/(?<![A-Za-z])' . preg_quote($head, '/') . '[-_ ]?0*' . preg_quote(ltrim($num, '0'), '/') . '(?!\d)/i';
+        $ix = self::videoIndex();
+        $out = [];
+        foreach ($ix['files'] as $path) {
+            if (! preg_match($re, basename($path))) continue;
+            $nfo = self::nfoPath($path);
+            [$doc, $actors] = self::nfoRead($nfo);
+            $out[] = ['file' => $path, 'show' => self::win($path), 'nfo' => is_file($nfo), 'bad' => $doc === null, 'gone' => ! is_file($path), 'actors' => $actors];
+            if (count($out) >= 30) break;
         }
-        return $this->response->setJSON(['code' => $code, 'actresses' => $list]);
+        return $this->response->setJSON(['code' => $code, 'files' => $out, 'videos' => count($ix['files']), 'built' => date('m-d H:i', $ix['built']), 'folders' => count(self::store('folders'))]);
+    }
+
+    private static function actorOut(array $a): array
+    {
+        return ['id' => (int) $a['id'], 'name' => $a['name'], 'name_ja' => $a['name_ja'], 'name_kana' => $a['name_kana'], 'name_romaji' => $a['name_romaji'],
+                'thumb' => $a['image_ext'] !== '' ? site_url('actorimg/' . $a['id'] . '.jpg') : '', 'v' => strtotime((string) $a['updated_at']) ?: 0];
+    }
+
+    /** DMM's photo of an actress into writable/actors/<id>.jpg; false when it cannot be had */
+    private static function dmmPhoto(int $id, string $image): bool
+    {
+        if ($image === '') return false;
+        $url = str_starts_with($image, 'http') ? $image : self::ACTOR_IMG . $image;
+        if (! preg_match('#^https://pics\.dmm\.co\.jp/[\w./-]+\.jpe?g$#i', $url)) return false;
+        [$st, $body] = self::get($url);
+        if ($st !== 200 || ! str_starts_with((string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($body), 'image/')) return false;
+        if (! is_dir(WRITEPATH . 'actors')) mkdir(WRITEPATH . 'actors', 0775, true);
+        return file_put_contents(WRITEPATH . 'actors/' . $id . '.jpg', $body) !== false;
+    }
+
+    /**
+     * POST /avcode/actors/match JSON {cast: [names from avdbs], jp: [{kanji, kana, romaji, image}] from r18.dev}
+     * -> one actor of av_actors for each name: the one already there (by its name, or by its Japanese name), or a new one.
+     * The Japanese forms and DMM's photo are taken from jp only when it is clear whose they are (as many in jp as in cast,
+     * same order). Without cast (no extension) the Japanese names are the names. Empty fields of an old actor are filled.
+     */
+    public function actorMatch()
+    {
+        $in = $this->request->getJSON(true) ?: [];
+        $cast = array_values(array_filter(array_map(static fn ($n) => mb_substr(trim((string) $n), 0, 100), (array) ($in['cast'] ?? []))));
+        $jp = array_values(array_filter((array) ($in['jp'] ?? []), 'is_array'));
+        session_write_close();
+        $db = db_connect();
+        $t = $db->table('av_actors');
+        $pairs = [];
+        if ($cast) foreach ($cast as $i => $n) $pairs[] = [$n, count($jp) === count($cast) ? $jp[$i] : []];
+        else foreach ($jp as $j) if (trim((string) ($j['kanji'] ?? '')) !== '') $pairs[] = [trim((string) $j['kanji']), $j];
+        $out = [];
+        foreach ($pairs as [$name, $j]) {
+            $ja = mb_substr(trim((string) ($j['kanji'] ?? '')), 0, 100);
+            $row = $t->where('name', $name)->get()->getRowArray();
+            if (! $row && $ja !== '') $row = $db->table('av_actors')->where('name_ja', $ja)->get()->getRowArray();
+            $made = false;
+            $now = gmdate('Y-m-d H:i:s');
+            if (! $row) {
+                $db->table('av_actors')->insert(['name' => $name, 'name_ja' => $ja, 'name_kana' => mb_substr(trim((string) ($j['kana'] ?? '')), 0, 100),
+                                                 'name_romaji' => mb_substr(trim((string) ($j['romaji'] ?? '')), 0, 100), 'created_at' => $now, 'updated_at' => $now]);
+                $row = $db->table('av_actors')->where('id', $db->insertID())->get()->getRowArray();
+                $made = true;
+            } else {
+                $fill = [];
+                foreach (['name_ja' => 'kanji', 'name_kana' => 'kana', 'name_romaji' => 'romaji'] as $col => $k) {
+                    if ($row[$col] === '' && trim((string) ($j[$k] ?? '')) !== '') $fill[$col] = mb_substr(trim((string) $j[$k]), 0, 100);
+                }
+                if ($fill) { $db->table('av_actors')->where('id', $row['id'])->update($fill + ['updated_at' => $now]); $row = $fill + $row; }
+            }
+            if ($row['image_ext'] === '' && self::dmmPhoto((int) $row['id'], trim((string) ($j['image'] ?? '')))) {
+                $db->table('av_actors')->where('id', $row['id'])->update(['image_ext' => 'jpg', 'updated_at' => $now]);
+                $row['image_ext'] = 'jpg';
+            }
+            $out[] = self::actorOut($row) + ['made' => $made];
+        }
+        return $this->response->setJSON(['actors' => $out]);
+    }
+
+    /** GET /avcode/actors?q= -> the actors (newest change first, 80) */
+    public function actors()
+    {
+        $q = trim((string) $this->request->getGet('q'));
+        $t = db_connect()->table('av_actors');
+        if ($q !== '') $t->groupStart()->like('name', $q)->orLike('name_ja', $q)->orLike('name_kana', $q)->orLike('name_romaji', $q)->groupEnd();
+        $rows = $t->orderBy('updated_at', 'DESC')->limit(80)->get()->getResultArray();
+        return $this->response->setJSON(['actors' => array_map([self::class, 'actorOut'], $rows), 'total' => db_connect()->table('av_actors')->countAll()]);
+    }
+
+    /** POST /avcode/actors/save JSON {id (0 = new), name, name_ja, name_kana, name_romaji} */
+    public function actorSave()
+    {
+        $in = $this->request->getJSON(true) ?: [];
+        $row = [];
+        foreach (['name', 'name_ja', 'name_kana', 'name_romaji'] as $k) $row[$k] = mb_substr(trim((string) ($in[$k] ?? '')), 0, 100);
+        if ($row['name'] === '') return $this->response->setStatusCode(400)->setJSON(['error' => '이름을 입력하세요.']);
+        $db = db_connect();
+        $row['updated_at'] = gmdate('Y-m-d H:i:s');
+        $id = (int) ($in['id'] ?? 0);
+        if ($id) $db->table('av_actors')->where('id', $id)->update($row);
+        else { $db->table('av_actors')->insert($row + ['created_at' => $row['updated_at']]); $id = (int) $db->insertID(); }
+        $a = $db->table('av_actors')->where('id', $id)->get()->getRowArray();
+        return $a ? $this->response->setJSON(['actor' => self::actorOut($a)]) : $this->response->setStatusCode(404)->setJSON(['error' => '없는 배우']);
+    }
+
+    /** POST /avcode/actors/image/{id} multipart file -> the actor's photo (jpg, png, webp); the address in the NFO files stays the same */
+    public function actorImage(int $id)
+    {
+        $db = db_connect();
+        $a = $db->table('av_actors')->where('id', $id)->get()->getRowArray();
+        $f = $this->request->getFile('file');
+        if (! $a || ! $f || ! $f->isValid()) return $this->response->setStatusCode(400)->setJSON(['error' => '파일이 없습니다.']);
+        $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$f->getMimeType()] ?? '';
+        if ($ext === '' || $f->getSize() > 10 * 1024 * 1024) return $this->response->setStatusCode(400)->setJSON(['error' => 'JPG, PNG, WEBP (10MB 이하)만 됩니다.']);
+        foreach (glob(WRITEPATH . 'actors/' . $id . '.*') ?: [] as $old) @unlink($old);
+        $f->move(WRITEPATH . 'actors', $id . '.' . $ext, true);
+        $db->table('av_actors')->where('id', $id)->update(['image_ext' => $ext, 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        return $this->response->setJSON(['actor' => self::actorOut($db->table('av_actors')->where('id', $id)->get()->getRowArray())]);
     }
 
     /**
      * POST /avcode/nfo JSON {file, actors: [{name, thumb}]} -> writes <video name>.nfo beside the video: the <actor> entries
-     * are replaced, everything else in an existing file stays. A DMM photo address is fetched once into writable/actors and
-     * the NFO gets this site's address for it (GET /actorimg/<file>, open to all: Plex reads it without a login).
+     * are replaced, everything else in an existing file stays. Only a video in a registered folder.
      */
     public function nfo()
     {
         $in = $this->request->getJSON(true) ?: [];
         $file = self::drive((string) ($in['file'] ?? ''));
-        if ($file === null || ! is_file($file) || ! in_array(strtolower(pathinfo($file, PATHINFO_EXTENSION)), self::VIDEO, true)) {
-            return $this->response->setStatusCode(400)->setJSON(['error' => '영상 파일을 찾을 수 없습니다.']);
+        $inside = $file !== null && array_filter(self::store('folders'), static fn ($d) => str_starts_with($file, rtrim($d, '/') . '/'));
+        if (! $inside || ! is_file($file) || ! in_array(strtolower(pathinfo($file, PATHINFO_EXTENSION)), self::VIDEO, true)) {
+            return $this->response->setStatusCode(400)->setJSON(['error' => '등록 폴더 안의 영상 파일이 아닙니다.']);
         }
         session_write_close();
         $nfo = self::nfoPath($file);
@@ -406,20 +546,7 @@ class Avcode extends BaseController
             $name = mb_substr(trim((string) ($a['name'] ?? '')), 0, 100);
             $thumb = trim((string) ($a['thumb'] ?? ''));
             if ($name === '') continue;
-            if (! preg_match('#^https?://[^\s<>"]{4,400}$#', $thumb)) $thumb = '';
-            if (preg_match('#^' . preg_quote(self::ACTOR_IMG, '#') . '([a-z0-9_-]+\.jpg)$#i', $thumb, $m)) {   // DMM's photo -> kept here
-                $img = strtolower($m[1]);
-                $dst = WRITEPATH . 'actors/' . $img;
-                if (! is_file($dst)) {
-                    [$st, $body] = self::get($thumb);
-                    if ($st === 200 && str_starts_with((string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($body), 'image/')) {
-                        if (! is_dir(dirname($dst))) mkdir(dirname($dst), 0775, true);
-                        file_put_contents($dst, $body);
-                    }
-                }
-                $thumb = is_file($dst) ? site_url('actorimg/' . $img) : '';
-            }
-            $actors[] = ['name' => $name, 'thumb' => $thumb];
+            $actors[] = ['name' => $name, 'thumb' => preg_match('#^https?://[^\s<>"]{4,400}$#', $thumb) ? $thumb : ''];
         }
         $root = $doc->documentElement;
         foreach (iterator_to_array($root->childNodes) as $n) if ($n->nodeName === 'actor') $root->removeChild($n);
@@ -430,15 +557,17 @@ class Avcode extends BaseController
             $el->appendChild($doc->createElement('order'))->appendChild($doc->createTextNode((string) $i));
         }
         $doc->encoding = 'UTF-8';
-        if (@file_put_contents($nfo, $doc->saveXML()) === false) return $this->response->setStatusCode(500)->setJSON(['error' => 'NFO를 쓸 수 없습니다: ' . $nfo]);
-        return $this->response->setJSON(['ok' => true, 'nfo' => $nfo, 'actors' => $actors]);
+        if (@file_put_contents($nfo, $doc->saveXML()) === false) return $this->response->setStatusCode(500)->setJSON(['error' => 'NFO를 쓸 수 없습니다: ' . self::win($nfo)]);
+        return $this->response->setJSON(['ok' => true, 'nfo' => self::win($nfo), 'actors' => $actors]);
     }
 
-    /** GET /actorimg/<name>.jpg - an actress photo kept by nfo(); no login (Plex fetches it) */
+    /** GET /actorimg/<actor id>.jpg - the actor's photo, whatever its real type; no login (Plex fetches it) */
     public function actorimg(string $img)
     {
-        $path = WRITEPATH . 'actors/' . $img;
-        if (! preg_match('/^[a-z0-9_-]+\.jpg$/', $img) || ! is_file($path)) return $this->response->setStatusCode(404)->setBody('not found');
-        return $this->response->setContentType('image/jpeg')->setHeader('Cache-Control', 'public, max-age=604800')->setBody((string) file_get_contents($path));
+        $id = (int) $img;
+        $hit = $id > 0 ? (glob(WRITEPATH . 'actors/' . $id . '.*') ?: []) : [];
+        if (! $hit) return $this->response->setStatusCode(404)->setBody('not found');
+        $type = ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'][pathinfo($hit[0], PATHINFO_EXTENSION)] ?? 'image/jpeg';
+        return $this->response->setContentType($type)->setHeader('Cache-Control', 'public, max-age=3600')->setBody((string) file_get_contents($hit[0]));
     }
 }

@@ -47,6 +47,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .nfo-actor img { width: 40px; height: 40px; object-fit: cover; border-radius: 8px; background: rgba(127,127,127,.2); }
 .nfo-actor input { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--separator); border-radius: 8px; background: var(--bg-elev); color: var(--label); width: 150px; }
 .nfo-actor input.th { width: 220px; color: var(--label2); }
+.nfo-actor b { font-size: 14px; } .nfo-actor small { color: var(--label2); font-size: 12px; }
+.act-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--separator); }
+.act-row img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; background: rgba(127,127,127,.2); }
+.act-row input[type=text] { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--separator); border-radius: 8px; background: var(--bg-elev); color: var(--label); width: 150px; }
+.act-row .btn { padding: 4px 10px; font-size: 13px; }
+.fd-row { display: flex; gap: 10px; align-items: center; font-size: 14px; padding: 4px 0; }
+.fd-row button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 13px; text-decoration: underline; }
 .nfo-actor button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 16px; }
 .avc-frames iframe { width: 100%; height: 640px; border: 0; border-radius: 10px; background: #fff; }
 </style>
@@ -68,6 +75,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div id="avcRows"></div>
     <div class="avc-refs" id="avcLinks" style="margin:10px 10px 2px"></div>
   </div>
+  <div class="avc-box avc-copy" id="nfoBox" hidden>
+    <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우만 넣습니다 (다른 항목은 그대로) <span class="avc-st" id="nfoSt"></span></h3>
+    <div class="nfo-actors" id="nfoMatched" style="margin:0 0 6px"></div>
+    <div id="nfoFiles"></div>
+  </div>
   <div class="avc-box avc-cover" id="avcCover" hidden>
     <h3>표지 (r18.dev) <span class="avc-st" id="avcCropSt"></span></h3>
     <div class="avc-bar">
@@ -80,16 +92,23 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   </div>
   <div class="avc-refs" id="avcRefs"></div>
   <div class="avc-frames" id="avcFrames"></div>
+
   <div class="avc-box avc-nfo">
-    <h3>폴더 NFO (배우 정보): 영상 파일 옆 "파일명.nfo"에 배우만 넣거나 고칩니다. 다른 항목은 건드리지 않습니다</h3>
-    <div class="avc-bar">
-      <input id="nfoPath" placeholder="T:\영상\폴더" autocomplete="off">
-      <button class="btn" type="button" id="nfoLoad">불러오기</button>
-      <button class="btn secondary" type="button" id="nfoFetchAll" disabled>배우 없는 파일 모두 가져오기</button>
-      <button class="btn secondary" type="button" id="nfoSaveAll" disabled>바뀐 것 모두 저장</button>
-      <span class="avc-st" id="nfoSt"></span>
+    <h3>등록 폴더: 품번을 검색하면 이 폴더들에서 영상을 찾습니다 <span class="avc-st" id="fdSt"></span></h3>
+    <div id="fdList"></div>
+    <div class="avc-bar" style="margin:8px 0 0">
+      <input id="fdPath" placeholder="T:\영상\폴더" autocomplete="off">
+      <button class="btn" type="button" id="fdAdd">폴더 추가</button>
+      <button class="btn secondary" type="button" id="fdRe">영상 목록 다시 읽기</button>
     </div>
-    <div id="nfoList"></div>
+  </div>
+  <div class="avc-box avc-nfo">
+    <h3>배우 관리: NFO에 들어가는 이름과 사진 <span class="avc-st" id="acSt"></span></h3>
+    <div class="avc-bar" style="margin-bottom:4px">
+      <input id="acQ" placeholder="이름 검색" autocomplete="off">
+      <button class="btn secondary" type="button" id="acNew">새 배우</button>
+    </div>
+    <div id="acList"></div>
   </div>
 </main>
 <script>
@@ -204,7 +223,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; $('avcTr').disabled = true; ++seq;
-    $('avcCover').hidden = true; $('avcCopy').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
+    $('avcCover').hidden = true; $('avcCopy').hidden = true; $('nfoBox').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
     let d;
     const ext = viaExt(q.toUpperCase().replace(/[^A-Z0-9-]/g, ''));   // runs beside the server's search
     try {
@@ -233,6 +252,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const r = d.r18 || {}, m = d.missav || {};
     rows = { code: d.code, cast: (av && av.cast) || [], title_ja: r.title_ja || m.title || '', release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
     copyRows();
+    nfoStart(d.code, (av && av.cast) || [], r.actresses || []);
     $('avcTr').disabled = false;
     translate();
   });
@@ -289,117 +309,107 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   });
 
 
-  // ---- 폴더 NFO: files[] = {file, name, code, nfo, bad, actors: [{name, thumb}], cands: [names], dirty}
-  let files = [];
-  const IMG = '<?= site_url('avcode/image') ?>', HERE = '<?= rtrim(site_url(), '/') ?>';
-  const shot = u => !u ? '' : u.startsWith(HERE) ? u : /^https:\/\/pics\.dmm\.co\.jp\//.test(u) ? IMG + '?url=' + encodeURIComponent(u) : u;
-  const say = (i, t) => { const e = document.querySelector(`.nfo-row[data-i="${i}"] .st`); if (e) e.textContent = t; };
-  function rowHtml(f, i) {
-    return `<div class="nfo-row" data-i="${i}"><div class="nfo-head"><b>${esc(f.name)}</b>` +
-      `<span class="tag">${esc(f.code || '품번 없음')}</span><span class="tag${f.nfo ? ' on' : ''}">${f.bad ? 'NFO 읽기 실패' : f.nfo ? 'NFO 있음' : 'NFO 없음'}</span>` +
-      `<button class="btn secondary" type="button" data-a="fetch"${f.code ? '' : ' disabled'}>배우 가져오기</button>` +
-      `<button class="btn secondary" type="button" data-a="add">배우 추가</button>` +
-      `<button class="btn" type="button" data-a="save"${f.bad ? ' disabled' : ''}>저장</button><span class="st">${f.dirty ? '저장 안 됨' : ''}</span></div>` +
-      `<div class="nfo-actors">` + f.actors.map((a, k) => `<span class="nfo-actor"><img src="${esc(shot(a.thumb))}" alt="" loading="lazy">` +
-        `<input data-k="${k}" data-f="name" value="${esc(a.name)}" placeholder="이름" list="nfoC${i}">` +
-        `<input class="th" data-k="${k}" data-f="thumb" value="${esc(a.thumb)}" placeholder="사진 주소">` +
-        `<button type="button" data-a="del" data-k="${k}" title="삭제">×</button></span>`).join('') + `</div>` +
-      `<datalist id="nfoC${i}">${(f.cands || []).map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>`;
+  // ---- NFO: the searched code's videos (looked up in the registered folders) get the matched actors of the server's list
+  const U = { files: '<?= site_url('avcode/files') ?>', match: '<?= site_url('avcode/actors/match') ?>', nfo: '<?= site_url('avcode/nfo') ?>',
+              folders: '<?= site_url('avcode/folders') ?>', actors: '<?= site_url('avcode/actors') ?>', save: '<?= site_url('avcode/actors/save') ?>', image: '<?= site_url('avcode/actors/image') ?>' };
+  const api = async (url, body) => {
+    const r = await fetch(url, body === undefined ? { headers: hdr() } : { method: 'POST', headers: hdr(), body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.status);
+    return j;
+  };
+  const pic = a => a.thumb ? a.thumb + '?v=' + (a.v || 0) : '';
+  let matched = [], vfiles = [];
+  function paintNfo() {
+    $('nfoMatched').innerHTML = matched.length ? matched.map((a, k) => `<span class="nfo-actor"><img src="${esc(pic(a))}" alt="" loading="lazy"><b>${esc(a.name)}</b>` +
+      `<small>${esc(a.name_ja || '')}</small>${a.made ? '<span class="tag">새로 만듦</span>' : ''}<button type="button" data-drop="${k}" title="이번 NFO에서 빼기">×</button></span>`).join('')
+      : '<span class="avc-st">매칭된 배우 없음 (avdbs, r18.dev에 출연 정보가 없음)</span>';
+    $('nfoFiles').innerHTML = vfiles.map((f, i) => `<div class="nfo-row" data-i="${i}"><div class="nfo-head"><b>${esc(f.show)}</b>` +
+      `<span class="tag${f.nfo && !f.bad ? ' on' : ''}">${f.bad ? 'NFO 읽기 실패' : f.nfo ? 'NFO 있음' : 'NFO 없음'}</span>` +
+      `<button class="btn" type="button" data-save="${i}"${f.bad || !matched.length ? ' disabled' : ''}>위 배우로 NFO ${f.nfo ? '수정' : '생성'}</button><span class="st">${esc(f.note || '')}</span></div>` +
+      `<div class="avc-st" style="margin-top:4px">현재 NFO 배우: ${f.actors.length ? esc(f.actors.map(a => a.name + (a.thumb ? '' : ' (사진 없음)')).join(', ')) : '없음'}</div></div>`).join('');
   }
-  const paint = i => { const e = document.querySelector(`.nfo-row[data-i="${i}"]`); if (e) e.outerHTML = rowHtml(files[i], i); };
-  function paintAll() {
-    $('nfoList').innerHTML = files.map(rowHtml).join('');
-    $('nfoFetchAll').disabled = $('nfoSaveAll').disabled = !files.length;
-  }
-  $('nfoLoad').addEventListener('click', async () => {
-    const path = $('nfoPath').value.trim();
-    if (!path) return;
-    $('nfoSt').textContent = '읽는 중...';
+  async function nfoStart(code, cast, jp) {
+    $('nfoBox').hidden = false; matched = []; vfiles = []; paintNfo();
+    $('nfoSt').textContent = '배우 매칭, 영상 찾는 중...';
     try {
-      const r = await fetch('<?= site_url('avcode/folder') ?>?path=' + encodeURIComponent(path), { headers: hdr() });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || r.status);
-      files = j.files.map(f => ({ ...f, cands: [], dirty: false }));
-      paintAll();
-      $('nfoSt').textContent = `${j.dir} · 영상 ${files.length}개 · NFO ${files.filter(f => f.nfo).length}개 · 품번 없음 ${files.filter(f => !f.code).length}개`;
-      try { localStorage.setItem('avcode.nfoPath', path); } catch (e) {}
+      const [m, f] = await Promise.all([api(U.match, { cast, jp }), api(U.files + '?q=' + encodeURIComponent(code))]);
+      if (rows.code !== code) return;   // another search came in between
+      matched = m.actors || []; vfiles = f.files || [];
+      paintNfo();
+      $('nfoSt').textContent = !f.folders ? '등록 폴더가 없습니다: 페이지 아래 "등록 폴더"에 영상 폴더를 추가하세요'
+        : vfiles.length ? `영상 ${vfiles.length}개 찾음` : `등록 폴더 ${f.folders}곳(영상 ${f.videos}개, ${f.built} 기준)에 ${code} 영상 없음`;
+      acLoad();
     } catch (e) { $('nfoSt').textContent = '실패: ' + e.message; }
-  });
-  try { $('nfoPath').value = localStorage.getItem('avcode.nfoPath') || ''; } catch (e) {}
-
-  // r18.dev (names in Japanese, DMM's photo) + avdbs through the extension (names in Korean). Actors already there are kept:
-  // only their empty photos are filled, and every name found goes into the name boxes' suggestion list.
-  async function fetchRow(i) {
-    const f = files[i];
-    say(i, '가져오는 중...');
-    let c = {}, x = null;
-    try { [c, x] = await Promise.all([fetch('<?= site_url('avcode/cast') ?>?q=' + encodeURIComponent(f.code), { headers: hdr() }).then(r => r.json()), viaExt(f.code, 'avdbs')]); }
-    catch (e) { say(i, '실패: ' + e.message); return; }
-    const jp = c.actresses || [], ko = (x && x.avdbs && x.avdbs.cast) || [];
-    f.cands = [...new Set([...ko, ...jp.flatMap(a => [a.kanji, a.kana, a.romaji])].filter(Boolean))];
-    const found = jp.length ? jp.map((a, k) => ({ name: (ko.length === jp.length ? ko[k] : '') || a.kanji || a.romaji, thumb: a.image || '' })) : ko.map(n => ({ name: n, thumb: '' }));
-    let note;
-    if (!f.actors.length) { f.actors = found; f.dirty = found.length > 0; note = found.length ? `${found.length}명 (저장 안 됨)` : '배우 정보 없음'; }
-    else {
-      let filled = 0;
-      if (found.length === f.actors.length) f.actors.forEach((a, k) => { if (!a.thumb && found[k].thumb) { a.thumb = found[k].thumb; filled++; } });
-      if (filled) f.dirty = true;
-      note = `기존 배우 유지${filled ? ', 사진 ' + filled + '개 채움 (저장 안 됨)' : ''} · 찾은 이름은 이름 칸 목록에`;
-    }
-    if (c.error) note += ' · ' + c.error;
-    if (x && x.avdbs && x.avdbs.error) note += ' · avdbs: ' + x.avdbs.error;
-    if (!x) note += ' · 확장 없음: 한글 이름 생략';
-    paint(i); say(i, note);
   }
-  async function saveRow(i) {
-    const f = files[i];
-    say(i, '저장 중...');
-    try {
-      const r = await fetch('<?= site_url('avcode/nfo') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ file: f.file, actors: f.actors }) });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || r.status);
-      f.actors = j.actors; f.nfo = true; f.dirty = false;
-      paint(i); say(i, '저장됨');
-    } catch (e) { say(i, '저장 실패: ' + e.message); }
-  }
-  $('nfoList').addEventListener('click', ev => {
-    const b = ev.target.closest('button[data-a]');
+  $('nfoBox').addEventListener('click', async ev => {
+    const d = ev.target.closest('[data-drop]'), b = ev.target.closest('[data-save]');
+    if (d) { matched.splice(+d.dataset.drop, 1); paintNfo(); return; }
     if (!b) return;
-    const i = +b.closest('.nfo-row').dataset.i, f = files[i];
-    if (b.dataset.a === 'fetch') fetchRow(i);
-    else if (b.dataset.a === 'save') saveRow(i);
-    else if (b.dataset.a === 'add') { f.actors.push({ name: '', thumb: '' }); f.dirty = true; paint(i); }
-    else if (b.dataset.a === 'del') { f.actors.splice(+b.dataset.k, 1); f.dirty = true; paint(i); }
+    const f = vfiles[+b.dataset.save];
+    f.note = '저장 중...'; paintNfo();
+    try {
+      const j = await api(U.nfo, { file: f.file, actors: matched.map(a => ({ name: a.name, thumb: a.thumb })) });
+      f.actors = j.actors; f.nfo = true; f.note = '저장됨: ' + j.nfo;
+    } catch (e) { f.note = '저장 실패: ' + e.message; }
+    paintNfo();
   });
-  $('nfoList').addEventListener('input', ev => {
-    const t = ev.target;
-    if (!t.dataset.f) return;
-    const i = +t.closest('.nfo-row').dataset.i;
-    files[i].actors[+t.dataset.k][t.dataset.f] = t.value.trim();
-    files[i].dirty = true; say(i, '저장 안 됨');
-    if (t.dataset.f === 'thumb') t.parentNode.querySelector('img').src = shot(t.value.trim());
+
+  // ---- 등록 폴더
+  function fdPaint(j) {
+    $('fdList').innerHTML = j.folders.length ? j.folders.map(f => `<div class="fd-row"><span>${esc(f.show)}${f.ok ? '' : ' (지금 없음)'}</span><button type="button" data-rm="${esc(f.path)}">빼기</button></div>`).join('')
+      : '<div class="avc-st">아직 없습니다. 영상이 있는 폴더(하위 폴더 포함)를 추가하세요.</div>';
+    $('fdSt').textContent = j.folders.length ? `영상 ${j.videos}개${j.built ? ' · ' + j.built + ' 기준 (30분마다 다시 읽음)' : ''}` : '';
+  }
+  const fdDo = async body => {
+    $('fdSt').textContent = '읽는 중... (영상이 많으면 오래 걸립니다)';
+    try { fdPaint(await api(U.folders, body)); return true; } catch (e) { $('fdSt').textContent = '실패: ' + e.message; return false; }
+  };
+  $('fdAdd').addEventListener('click', async () => { const p = $('fdPath').value.trim(); if (p && await fdDo({ add: p })) $('fdPath').value = ''; });
+  $('fdRe').addEventListener('click', () => fdDo({ reindex: true }));
+  $('fdList').addEventListener('click', ev => { const b = ev.target.closest('[data-rm]'); if (b) fdDo({ remove: b.dataset.rm }); });
+  api(U.folders).then(fdPaint).catch(() => {});
+
+  // ---- 배우 관리
+  let acts = [];
+  const acRow = a => `<div class="act-row" data-id="${a.id}"><img src="${esc(pic(a))}" alt="" loading="lazy">` +
+    ['name:이름 (NFO에 들어감)', 'name_ja:한자', 'name_kana:가나', 'name_romaji:영문'].map(x => { const [k, ph] = x.split(':'); return `<input type="text" data-k="${k}" value="${esc(a[k] || '')}" placeholder="${ph}">`; }).join('') +
+    `<label class="btn secondary"${a.id ? '' : ' style="opacity:.4;pointer-events:none"'}>사진 올리기<input type="file" accept="image/jpeg,image/png,image/webp" hidden></label>` +
+    `<button class="btn" type="button" data-asave>저장</button><span class="avc-st"></span></div>`;
+  const acPaint = () => { $('acList').innerHTML = acts.map(acRow).join(''); };
+  async function acLoad() {
+    try { const j = await api(U.actors + '?q=' + encodeURIComponent($('acQ').value.trim())); acts = j.actors; acPaint(); $('acSt').textContent = `전체 ${j.total}명` + (j.total > acts.length ? ` · ${acts.length}명 표시` : ''); }
+    catch (e) { $('acSt').textContent = '실패: ' + e.message; }
+  }
+  let acT = 0;
+  $('acQ').addEventListener('input', () => { clearTimeout(acT); acT = setTimeout(acLoad, 300); });
+  $('acNew').addEventListener('click', () => { acts.unshift({ id: 0, name: '', name_ja: '', name_kana: '', name_romaji: '', thumb: '' }); acPaint(); });
+  const acPut = (a, note) => {   // the changed actor into the list and into this search's matched actors
+    const k = acts.findIndex(x => x.id === a.id || x.id === 0); if (k >= 0) acts[k] = a;
+    matched = matched.map(m => m.id === a.id ? { ...a, made: m.made } : m);
+    acPaint(); paintNfo();
+    const st = document.querySelector(`.act-row[data-id="${a.id}"] .avc-st`); if (st) st.textContent = note;
+  };
+  $('acList').addEventListener('click', async ev => {
+    if (!ev.target.closest('[data-asave]')) return;
+    const row = ev.target.closest('.act-row'), body = { id: +row.dataset.id };
+    row.querySelectorAll('input[data-k]').forEach(i => { body[i.dataset.k] = i.value.trim(); });
+    try { acPut((await api(U.save, body)).actor, '저장됨'); } catch (e) { row.querySelector('.avc-st').textContent = '실패: ' + e.message; }
   });
-  let busy = false;
-  $('nfoFetchAll').addEventListener('click', async () => {
-    if (busy) return;
-    busy = true;
-    const todo = files.map((f, i) => i).filter(i => files[i].code && !files[i].actors.length);
-    for (let n = 0; n < todo.length; n++) {
-      $('nfoSt').textContent = `가져오는 중 ${n + 1} / ${todo.length}`;
-      await fetchRow(todo[n]);
-      await new Promise(r => setTimeout(r, 1500));   // one work at a time, with a pause: avdbs is asked through the browser
-    }
-    $('nfoSt').textContent = `가져오기 끝: ${todo.length}개`;
-    busy = false;
+  $('acList').addEventListener('change', async ev => {
+    if (ev.target.type !== 'file' || !ev.target.files[0]) return;
+    const row = ev.target.closest('.act-row'), fd = new FormData(), h = hdr();
+    fd.append('file', ev.target.files[0]);
+    delete h['Content-Type'];   // the browser sets the multipart boundary
+    row.querySelector('.avc-st').textContent = '올리는 중...';
+    try {
+      const r = await fetch(U.image + '/' + row.dataset.id, { method: 'POST', headers: h, body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || r.status);
+      acPut(j.actor, '사진 바꿈');
+    } catch (e) { row.querySelector('.avc-st').textContent = '실패: ' + e.message; }
   });
-  $('nfoSaveAll').addEventListener('click', async () => {
-    if (busy) return;
-    busy = true;
-    const todo = files.map((f, i) => i).filter(i => files[i].dirty && !files[i].bad);
-    for (let n = 0; n < todo.length; n++) { $('nfoSt').textContent = `저장 중 ${n + 1} / ${todo.length}`; await saveRow(todo[n]); }
-    $('nfoSt').textContent = `저장 끝: ${todo.length}개`;
-    busy = false;
-  });
+  acLoad();
 
 })();
 </script>
