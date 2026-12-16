@@ -52,6 +52,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .act-row img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; background: rgba(127,127,127,.2); }
 .act-row input[type=text] { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--separator); border-radius: 8px; background: var(--bg-elev); color: var(--label); width: 150px; }
 .act-row .btn { padding: 4px 10px; font-size: 13px; }
+.nfo-info { display: grid; grid-template-columns: 110px 1fr; gap: 2px 10px; margin-top: 6px; font-size: 13px; }
+.nfo-info b { color: var(--label2); font-weight: 600; } .nfo-info span { overflow-wrap: anywhere; }
 .fd-row { display: flex; gap: 10px; align-items: center; font-size: 14px; padding: 4px 0; }
 .fd-row button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 13px; text-decoration: underline; }
 .nfo-actor button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 16px; }
@@ -326,8 +328,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       : '<span class="avc-st">매칭된 배우 없음 (avdbs, r18.dev에 출연 정보가 없음)</span>';
     $('nfoFiles').innerHTML = vfiles.map((f, i) => `<div class="nfo-row" data-i="${i}"><div class="nfo-head"><b>${esc(f.show)}</b>` +
       `<span class="tag${f.nfo && !f.bad ? ' on' : ''}">${f.bad ? 'NFO 읽기 실패' : f.nfo ? 'NFO 있음' : 'NFO 없음'}</span>` +
-      `<button class="btn" type="button" data-save="${i}"${f.bad || !matched.length ? ' disabled' : ''}>위 배우로 NFO ${f.nfo ? '수정' : '생성'}</button><span class="st">${esc(f.note || '')}</span></div>` +
-      `<div class="avc-st" style="margin-top:4px">현재 NFO 배우: ${f.actors.length ? esc(f.actors.map(a => a.name + (a.thumb ? '' : ' (사진 없음)')).join(', ')) : '없음'}</div></div>`).join('');
+      `<button class="btn" type="button" data-save="${i}"${f.bad || !matched.length ? ' disabled' : ''}>${f.nfo ? 'NFO 배우 수정' : 'NFO 추가'}</button><span class="st">${esc(f.note || '')}</span></div>` +
+      (f.nfo ? `<div class="avc-st" style="margin-top:4px">${esc(f.nfo_show || '')}</div>` +
+        `<div class="nfo-info"><b>배우</b><span>${f.actors.length ? esc(f.actors.map(a => a.name + (a.thumb ? '' : ' (사진 없음)')).join(', ')) : '없음'}</span>` +
+        (f.info || []).map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('') + `</div>`
+        : `<div class="avc-st" style="margin-top:4px">NFO 없음: "NFO 추가"를 누르면 ${esc((f.nfo_show || '').split('\\').pop())} 파일을 영상 옆에 만듭니다</div>`) + `</div>`).join('');
   }
   async function nfoStart(code, cast, jp) {
     $('nfoBox').hidden = false; matched = []; vfiles = []; paintNfo();
@@ -350,7 +355,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     f.note = '저장 중...'; paintNfo();
     try {
       const j = await api(U.nfo, { file: f.file, actors: matched.map(a => ({ name: a.name, thumb: a.thumb })) });
-      f.actors = j.actors; f.nfo = true; f.note = '저장됨: ' + j.nfo;
+      f.actors = j.actors; f.nfo = true; f.note = '저장됨';
     } catch (e) { f.note = '저장 실패: ' + e.message; }
     paintNfo();
   });

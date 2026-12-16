@@ -415,7 +415,11 @@ class Avcode extends BaseController
             if (! preg_match($re, basename($path))) continue;
             $nfo = self::nfoPath($path);
             [$doc, $actors] = self::nfoRead($nfo);
-            $out[] = ['file' => $path, 'show' => self::win($path), 'nfo' => is_file($nfo), 'bad' => $doc === null, 'gone' => ! is_file($path), 'actors' => $actors];
+            $info = [];   // what else the NFO says, to show (only the actors are written here)
+            if ($doc && is_file($nfo)) foreach ($doc->documentElement->childNodes as $n) {
+                if ($n->nodeType === XML_ELEMENT_NODE && $n->nodeName !== 'actor' && trim($n->textContent) !== '' && count($info) < 40) $info[] = [$n->nodeName, mb_substr(trim(preg_replace('/\s+/u', ' ', $n->textContent)), 0, 400)];
+            }
+            $out[] = ['file' => $path, 'show' => self::win($path), 'nfo' => is_file($nfo), 'nfo_show' => self::win($nfo), 'bad' => $doc === null, 'gone' => ! is_file($path), 'actors' => $actors, 'info' => $info];
             if (count($out) >= 30) break;
         }
         return $this->response->setJSON(['code' => $code, 'files' => $out, 'videos' => count($ix['files']), 'built' => date('m-d H:i', $ix['built']), 'folders' => count(self::store('folders'))]);
