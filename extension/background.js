@@ -153,7 +153,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       try { j = JSON.parse(await (await fetch(AV + '/w2017/api/iux_kwd_srch_log2.php?op=srch&kwd=' + kw, opt)).text()); } catch (e) { /* the check page, not JSON */ }
       if (!j || !(j.cd > 0) || !j.seq) return { error: 'avdbs 검색 번호를 받지 못함 (크롬에서 avdbs.com을 한 번 연 뒤 다시 검색)' };
       const search = AV + '/menu/search.php?kwd=' + kw + '&seq=' + j.seq;   // what the site's search button opens
-      const h = await (await fetch(AV + '/w2017/page/search/search_dvd.php?kwd=' + kw + '&seq=' + j.seq, opt)).text();
+      await (await fetch(search, opt)).text();   // the result list is empty unless the search page was opened first
+      const h = await (await fetch(AV + '/w2017/page/search/search_dvd.php?kwd=' + kw + '&seq=' + j.seq, { ...opt, headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
       const hits = [...h.matchAll(/dvd_idx\D{1,3}(\d+)/g)];
       if (!hits.length) return { error: '검색 결과 없음', search };
       const mine = hits.find((m) => h.slice(m.index, m.index + 1500).toUpperCase().includes(code)) || hits[0];
