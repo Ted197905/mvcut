@@ -163,7 +163,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const av = x && x.avdbs;
     // shortcuts under the copy rows: the final pages the extension reached (avdbs: its search when no work was found)
     const links = [];
-    if (x && x.missav && x.missav.url) links.push(['missav 바로가기', x.missav.url]);
+    if (x && x.missav && x.missav.url) for (const [lang, name] of [['ko', '한국어'], ['en', '영어']])   // the page was read in Japanese (/ja/)
+      links.push(['missav ' + name, x.missav.url.replace('/ja/', '/' + lang + '/')]);
     if (av && (av.url || av.search)) links.push([av.url ? 'avdbs 바로가기' : 'avdbs 검색 (' + av.error + ')', av.url || av.search]);
     $('avcLinks').innerHTML = links.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`).join('');
     const google = f => f[0].startsWith('Google');   // only links, for reference, under the cover editor
