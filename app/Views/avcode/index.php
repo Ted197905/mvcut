@@ -158,7 +158,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
         const r = await fetch('<?= site_url('avcode/translate') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ text, code: rows.code || '', model }) });
         const j = await r.json();
         if (my !== seq) return;
-        $(KO[model]).textContent = j.ko ? j.ko + ((j.skipped || []).length ? '\n\n[번역 못 한 줄 ' + j.skipped.length + '개: 원문 그대로 둠]\n' + j.skipped.join('\n') : '') : ('번역 실패: ' + (j.error || r.status));
+        $(KO[model]).textContent = j.ko ? j.ko + ((j.skipped || []).length ? '\n\n[번역 안 된 줄 ' + j.skipped.length + '개: 원문 그대로 둠]' : '') : ('번역 실패: ' + (j.error || r.status));
         if (j.ko) { kos[model] = j; useKo(); }
       } catch (e) { if (my === seq) $(KO[model]).textContent = '번역 실패: ' + e.message; }
     }

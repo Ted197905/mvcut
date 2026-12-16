@@ -161,7 +161,7 @@ class Avcode extends BaseController
     }
 
     private const TG = ['model' => 'translategemma:12b', 'tg' => true];
-    private const TG_PROMPT = "You are a professional Japanese (ja) to Korean (ko) translator. Your goal is to accurately convey the meaning and nuances of the original Japanese text while adhering to Korean grammar, vocabulary, and cultural sensitivities.\nProduce only the Korean translation, without any additional explanations or commentary. Please translate the following Japanese text into Korean:\n\n\n";
+    private const TG_PROMPT = "You are a professional Japanese (ja) to Korean (ko) translator. Your goal is to accurately convey the meaning and nuances of the original Japanese text while adhering to Korean grammar, vocabulary, and cultural sensitivities.\nKeep every line on its own line, in the same order; leave the part before each colon, product codes, dates and numbers as they are.\nProduce only the Korean translation, without any additional explanations or commentary. Please translate the following Japanese text into Korean:\n\n\n";
 
     /** One Ollama chat, read as a stream so an aborted answer keeps what was written: [text, error, seconds] */
     private static function ask(array $m, string $text, float $temp, float $left): array
@@ -226,24 +226,29 @@ class Avcode extends BaseController
         $t0 = microtime(true);
         $fail = '';
         $budget = static fn (): float => 270 - (microtime(true) - $t0);   // nginx gives up at 300 s
-        // TranslateGemma translates whatever it is given, keys too, so it gets one value at a time (only those with Japanese
-        // in them; the same value once)
+        $japanese = static fn (string $l): bool => (bool) preg_match('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u', $l);
+        $garbage = static fn (string $l): bool => (bool) preg_match('/(.{2,12}?)\1{3,}/u', $l);   // "으로나가으로나가으로나가..."
+        // TranslateGemma: one block ([missav], [r18.dev]) at a time. Value by value it adds remarks in brackets and softens
+        // more; given all lines at once it leaves the second block alone (both measured 2026-12-16). It translates the keys
+        // too, so each answer line gives its value to the key of the line asked. A block whose answer has another number
+        // of lines stays as it is.
         if ($tg) {
-            $done = [];
-            foreach ($src as $l) {
-                $pos++;
-                $k = preg_match('/^([^:：]{1,40}[:：]\s*)(.*)$/u', $l, $x) ? $x[1] : '';
-                $v = $k !== '' ? $x[2] : $l;
-                if (! preg_match('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u', $v)) { $out[] = $l; continue; }
-                if (! isset($done[$v])) {
-                    if ($budget() < 15) { $skipped[] = $l; $out[] = $l; continue; }
-                    [$ko, $err, $sec] = self::ask($m, $v, 0.2, $budget());
-                    $ko = trim(preg_replace('/\s*\n\s*/u', ' ', trim($ko)));
-                    $rounds[] = ['from' => $pos - 1, 'asked' => 1, 'kept' => (int) ($err === '' && $ko !== ''), 'sec' => $sec, 'error' => $err];
-                    if ($ko === '' && $err !== '' && ! $out) { $fail = $err; break; }   // Ollama itself is not answering
-                    $done[$v] = $err === '' ? $ko : '';
+            $blocks = [[]];
+            foreach ($src as $l) { if (trim($l) === '') $blocks[] = []; else $blocks[count($blocks) - 1][] = $l; }
+            foreach ($blocks as $bi => $b) {
+                if ($bi) $out[] = '';
+                if (! $b) continue;
+                if (! array_filter($b, $japanese) || $budget() < 20 || $fail !== '') { array_push($out, ...$b); continue; }
+                [$ko, $err, $sec] = self::ask($m, implode("\n", $b), 0.2, $budget());
+                $got = array_values(array_filter(array_map('trim', explode("\n", trim($ko))), static fn ($l) => $l !== ''));
+                $fits = $err === '' && count($got) === count($b);
+                $rounds[] = ['from' => count($out), 'asked' => count($b), 'kept' => $fits ? count($b) : 0, 'got' => count($got), 'sec' => $sec, 'error' => $err];
+                if ($ko === '' && $err !== '' && ! array_filter($out)) { $fail = $err; continue; }   // Ollama itself is not answering
+                foreach ($b as $i => $l) {
+                    $k = preg_match('/^([^:：]{1,40}[:：]\s*)(.*)$/u', $l, $x) ? $x[1] : '';
+                    $v = $fits ? ($k !== '' && preg_match('/^[^:：]{1,40}[:：]\s*(.*)$/u', $got[$i], $y) ? $y[1] : ($k !== '' ? '' : $got[$i])) : '';
+                    $out[] = $v !== '' ? $k . $v : $l;
                 }
-                if ($done[$v] === '') { $skipped[] = $l; $out[] = $l; } else $out[] = $k . $done[$v];
             }
             if ($fail !== '') $out = [];
             $pos = count($src);
@@ -256,10 +261,10 @@ class Avcode extends BaseController
             // only as far as the answer follows the lines asked ("key:" for "key:")
             $n = 0;
             foreach ($got as $i => $l) {
-                if (! isset($src[$pos + $i]) || $key($src[$pos + $i]) !== '' && $key($l) !== $key($src[$pos + $i])) break;
+                if (! isset($src[$pos + $i]) || $garbage($l) || $key($src[$pos + $i]) !== '' && $key($l) !== $key($src[$pos + $i])) break;
                 $n++;
             }
-            if (! $aborted && $n < count($got) && $pos + count($got) === count($src)) $n = count($got);   // complete answer, a key was translated: taken as it is
+            if (! $aborted && $n < count($got) && $pos + count($got) === count($src) && ! array_filter($got, $garbage)) $n = count($got);   // complete answer, a key was translated: taken as it is
             $rounds[] = ['from' => $pos, 'asked' => count($src) - $pos, 'kept' => $n, 'sec' => $sec, 'error' => $err];
             array_push($out, ...array_slice($got, 0, $n));
             $pos += $n;
@@ -269,13 +274,16 @@ class Avcode extends BaseController
             // the line it broke on, alone, with other sampling
             [$one, $e1, $s1] = self::ask($m, $src[$pos], 0.8, $budget());
             $one = trim(explode("\n", trim($one))[0] ?? '');
-            $ok = $e1 === '' && $one !== '';
+            $ok = $e1 === '' && $one !== '' && ! $garbage($one);
             $rounds[] = ['from' => $pos, 'asked' => 1, 'kept' => (int) $ok, 'sec' => $s1, 'error' => $e1, 'alone' => true];
             if (! $ok) $skipped[] = $src[$pos];
             $out[] = $ok ? $one : $src[$pos];
             $pos++;
         }
         for (; $pos < count($src) && $out; $pos++) { $skipped[] = $src[$pos]; $out[] = $src[$pos]; }   // out of time or rounds: the rest stays as it is
+        foreach ($out as $i => $l) {   // came back as it was, still Japanese: not translated
+            if (isset($src[$i]) && $l === $src[$i] && $japanese(preg_replace('/^[^:：]{1,40}[:：]/u', '', $l)) && ! in_array($l, $skipped, true)) $skipped[] = $l;
+        }
         O::hold();
         @file_put_contents(WRITEPATH . 'logs/avcode-translate.log', json_encode([
             'at' => date('Y-m-d H:i:s'), 'model' => $m['model'], 'code' => mb_substr((string) ($in['code'] ?? ''), 0, 20), 'lines' => count($src), 'chars' => mb_strlen($text),
