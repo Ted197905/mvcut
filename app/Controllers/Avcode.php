@@ -138,8 +138,8 @@ class Avcode extends BaseController
         session_write_close();
         [$st, $html, $final, $err] = self::get($url);
         if (! $allowed($final)) return $this->response->setStatusCode(400)->setBody('허용되지 않은 주소로 넘어감');   // a redirect left the list
-        // the page's scripts must not run as this site (they would act with the admin's login): opaque origin
-        $this->response->setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox');
+        // the page's scripts must not run as this site (they would act with the admin's login): opaque origin; no popups (avdbs and Google opened tabs by themselves)
+        $this->response->setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-forms');
         if ($html === '') return $this->response->setStatusCode(502)->setBody('가져오기 실패: ' . esc($err ?: "HTTP $st"));
         $html = preg_replace('#<meta[^>]+http-equiv=["\']?Content-Security-Policy[^>]*>#i', '', $html);
         $base = '<base href="' . esc($final, 'attr') . '" target="_blank">';
