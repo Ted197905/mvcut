@@ -443,6 +443,33 @@ class Avcode extends BaseController
         return file_put_contents(WRITEPATH . 'actors/' . $id . '.jpg', $body) !== false;
     }
 
+    /** a Japanese name written in Hangul ("사츠키 나오") -> rough romaji ("satsuki nao") */
+    private static function hangulRomaji(string $s): string
+    {
+        static $I = ['k', 'k', 'n', 't', 't', 'r', 'm', 'p', 'p', 's', 's', '', 'j', 'ts', 'ch', 'k', 't', 'p', 'h'];
+        static $V = ['a', 'e', 'ya', 'ye', 'o', 'e', 'yo', 'ye', 'o', 'wa', 'we', 'we', 'yo', 'u', 'wo', 'we', 'wi', 'yu', 'u', 'i', 'i'];
+        $out = '';
+        foreach (mb_str_split($s) as $ch) {
+            $c = mb_ord($ch) - 0xAC00;
+            if ($c < 0 || $c > 11171) { $out .= $ch; continue; }
+            $f = $c % 28;
+            $out .= $I[intdiv($c, 588)] . $V[intdiv($c % 588, 28)] . ($f === 4 || $f === 21 ? 'n' : '');   // ㄴ, ㅇ = ん; other finals (っ) dropped
+        }
+        return $out;
+    }
+
+    /** romaji -> the sounds only, words in a fixed order: "Nao Satsuki" and "satsuki nao" (from Hangul) come out the same */
+    private static function sound(string $s): string
+    {
+        $w = preg_split('/[^a-z]+/', strtolower($s), -1, PREG_SPLIT_NO_EMPTY);
+        foreach ($w as &$x) {
+            $x = str_replace(['sh', 'ch', 'ts', 'j', 'z', 'g', 'd', 'b', 'f', 'l'], ['s', 't', 't', 's', 's', 'k', 't', 'p', 'h', 'r'], $x);
+            $x = preg_replace('/(.)\1+/', '$1', str_replace(['ou', 'oh'], 'o', $x));   // long vowels and doubled letters
+        }
+        sort($w);
+        return implode(' ', $w);
+    }
+
     /**
      * POST /avcode/actors/match JSON {cast: [names from avdbs], jp: [{kanji, kana, romaji, image}] from r18.dev}
      * -> one actor of av_actors for each name: the one already there (by its name, or by its Japanese name), or a new one.
@@ -458,7 +485,21 @@ class Avcode extends BaseController
         $db = db_connect();
         $t = $db->table('av_actors');
         $pairs = [];
-        if ($cast) foreach ($cast as $i => $n) $pairs[] = [$n, count($jp) === count($cast) ? $jp[$i] : []];
+        if ($cast) {
+            // whose Japanese entry is whose: by the sound of the name (avdbs also lists the men, r18.dev only the actresses,
+            // so the two lists often differ in length); the same position only when the lists are equally long
+            $left = $jp;
+            foreach ($cast as $i => $n) {
+                $hit = null;
+                foreach ($left as $k => $j) {
+                    $d = levenshtein(self::sound(self::hangulRomaji($n)), self::sound((string) ($j['romaji'] ?? '')));
+                    if (trim((string) ($j['romaji'] ?? '')) !== '' && $d <= 2 && ($hit === null || $d < $hit[1])) $hit = [$k, $d];
+                }
+                if ($hit === null && count($jp) === count($cast) && isset($left[$i])) $hit = [$i, 9];
+                $pairs[] = [$n, $hit !== null ? $left[$hit[0]] : []];
+                if ($hit !== null) unset($left[$hit[0]]);
+            }
+        }
         else foreach ($jp as $j) if (trim((string) ($j['kanji'] ?? '')) !== '') $pairs[] = [trim((string) $j['kanji']), $j];
         $out = [];
         foreach ($pairs as [$name, $j]) {
