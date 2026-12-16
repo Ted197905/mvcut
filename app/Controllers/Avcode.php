@@ -101,7 +101,11 @@ class Avcode extends BaseController
             elseif (is_array($v)) foreach ($v as $kk => $vv) $walk(is_int($kk) ? $k : ($k === '' ? $kk : "$k.$kk"), $vv);
         };
         $walk('', $d);
-        return ['content_id' => $d['content_id'] ?? '', 'release_date' => $d['release_date'] ?? '', 'runtime' => $d['runtime_mins'] ?? ($d['runtime_minutes'] ?? ''),
+        $names = static fn ($list, string $key): string => implode(', ', array_filter(array_map(
+            static fn ($p) => is_array($p) ? trim((string) ($p[$key] ?? '')) : '', is_array($list) ? $list : [])));
+        return ['title_ja' => (string) ($d['title_ja'] ?? ''), 'actresses_kana' => $names($d['actresses'] ?? [], 'name_kana'),
+                'directors_kanji' => $names($d['directors'] ?? [], 'name_kanji'),
+                'content_id' => $d['content_id'] ?? '', 'release_date' => $d['release_date'] ?? '', 'runtime' => $d['runtime_mins'] ?? ($d['runtime_minutes'] ?? ''),
                 'cover' => (string) ($d['jacket_full_url'] ?? ($d['images']['jacket_image']['large2'] ?? '')), 'ja' => array_keys($ja)];
     }
 

@@ -13,6 +13,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-frames .avc-box { padding: 8px; }
 .avc-frames h3 { display: flex; gap: 8px; align-items: baseline; }
 .avc-frames h3 a { font-weight: 400; color: var(--blue); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avc-copy { margin-bottom: 12px; }
+.avc-copy[hidden] { display: none; }
+.avc-row { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: start; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--label); font: inherit; font-size: 14px; line-height: 1.5; text-align: left; cursor: pointer; }
+.avc-row:hover { background: var(--fill, rgba(127,127,127,.12)); }
+.avc-row b { font-weight: 600; font-size: 12px; color: var(--label2); padding-top: 2px; }
+.avc-row span { overflow-wrap: anywhere; white-space: pre-wrap; }
+.avc-row.done b::after { content: ' - 복사됨'; color: var(--blue); }
 .avc-cover { margin-bottom: 12px; }
 .avc-cover[hidden] { display: none; }
 .avc-crop { position: relative; display: inline-block; max-width: 100%; line-height: 0; touch-action: none; user-select: none; cursor: crosshair; }
@@ -36,6 +43,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div class="avc-box"><h3>원문 (missav / r18.dev)</h3><pre id="avcJa">-</pre></div>
     <div class="avc-box"><h3>번역 (Gemma4)</h3><pre id="avcKo">-</pre></div>
   </div>
+  <div class="avc-box avc-copy" id="avcCopy" hidden>
+    <h3>복사 (누르면 그 항목만 복사)</h3>
+    <div id="avcRows"></div>
+  </div>
   <div class="avc-box avc-cover" id="avcCover" hidden>
     <h3>표지 (r18.dev) <span class="avc-st" id="avcCropSt"></span></h3>
     <div class="avc-bar">
@@ -55,14 +66,31 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   let seq = 0;
 
+  // The fields to copy one by one. The translated ones are read back from the translation by their "key:" line.
+  const ROWS = [['title_ja', '일본어 제목'], ['title_ko', '번역된 제목'], ['plot_ko', '번역된 줄거리'], ['release_date', 'release_date'],
+                ['actresses_kana', 'actresses.name_kana'], ['directors_kanji', 'directors.name_kanji']];
+  let rows = {};
+  const line = (text, key) => { const l = text.split('\n').find(l => l.startsWith(key + ':')); return l ? l.slice(key.length + 1).trim() : ''; };
+  function copyRows() {
+    $('avcCopy').hidden = false;
+    $('avcRows').innerHTML = ROWS.map(([k, label]) =>
+      `<button type="button" class="avc-row" data-k="${k}"${rows[k] ? '' : ' disabled'}><b>${esc(label)}</b><span>${esc(rows[k] || '-')}</span></button>`).join('');
+  }
+  $('avcRows').addEventListener('click', async ev => {
+    const b = ev.target.closest('.avc-row');
+    if (!b || !rows[b.dataset.k]) return;
+    try { await navigator.clipboard.writeText(rows[b.dataset.k]); } catch (e) { return; }
+    b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1500);
+  });
+
   function original(d) {
     const out = [];
     const m = d.missav || {};
     out.push('[missav]');
     if (m.error) out.push('가져오기 실패: ' + m.error);
     else {
-      if (m.title) out.push('タイトル: ' + m.title);
-      if (m.description) out.push('説明: ' + m.description);
+      if (m.title) out.push('title: ' + m.title);
+      if (m.description) out.push('description: ' + m.description);
       for (const [k, v] of Object.entries(m.info || {})) out.push(k + ': ' + v);
       if (!m.found) out.push('정보 없음');
     }
@@ -87,6 +115,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       const r = await fetch('<?= site_url('avcode/translate') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ text }) });
       const j = await r.json();
       if (my === seq) $('avcKo').textContent = j.ko || ('번역 실패: ' + (j.error || r.status));
+      if (my === seq && j.ko) { rows.title_ko = line(j.ko, 'title_ja') || line(j.ko, 'title'); rows.plot_ko = line(j.ko, 'description'); copyRows(); }
     } catch (e) { if (my === seq) $('avcKo').textContent = '번역 실패: ' + e.message; }
   }
 
@@ -96,7 +125,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcTr').disabled = true;
-    $('avcCover').hidden = true;
+    $('avcCover').hidden = true; $('avcCopy').hidden = true;
     let d;
     try {
       const r = await fetch('<?= site_url('avcode/search') ?>?q=' + encodeURIComponent(q), { headers: hdr() });
@@ -109,6 +138,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       (frame === false ? '' : `<iframe loading="lazy" referrerpolicy="no-referrer" src="<?= site_url('avcode/proxy') ?>?url=${encodeURIComponent(u)}"></iframe>`) + '</div>').join('');
     $('avcJa').textContent = original(d);
     cover((d.r18 || {}).cover, d.code);
+    const r = d.r18 || {}, m = d.missav || {};
+    rows = { title_ja: r.title_ja || m.title || '', release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
+    copyRows();
     $('avcTr').disabled = false;
     translate();
   });
