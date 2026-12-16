@@ -9,6 +9,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-box { background: var(--bg-elev); box-shadow: var(--shadow-sm); border-radius: 14px; padding: 12px 14px; min-width: 0; }
 .avc-box h3 { margin: 0 0 8px; font-size: 13px; color: var(--label2); font-weight: 600; }
 .avc-box pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; line-height: 1.6; max-height: 360px; overflow: auto; }
+.avc-tr1 { padding: 2px 10px; font-size: 12px; margin-left: 8px; }
 .avc-pick { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .avc-frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
 .avc-frames .avc-box { padding: 8px; }
@@ -64,13 +65,14 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   <form class="avc-bar" id="avcForm">
     <input id="avcQ" placeholder="NNPJ-567" autocomplete="off" autofocus>
     <button class="btn" type="submit">검색</button>
-    <button class="btn secondary" type="button" id="avcTr" disabled>다시 번역</button>
+    <button class="btn secondary" type="button" id="avcGoTr">검색 (자동번역)</button>
+    <button class="btn secondary" type="button" id="avcTr" disabled>모두 번역</button>
     <span class="avc-st" id="avcSt"></span>
   </form>
   <div class="avc-info">
     <div class="avc-box"><h3>원문 (missav / r18.dev)</h3><pre id="avcJa">-</pre></div>
-    <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="gemma" checked> 번역 (Gemma4) - 복사에 사용</label></h3><pre id="avcKo">-</pre></div>
-    <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="tg"> 번역 (TranslateGemma 12B) - 복사에 사용</label></h3><pre id="avcKoTg">-</pre></div>
+    <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="gemma" checked> 번역 (Gemma4) - 복사에 사용</label> <button class="btn secondary avc-tr1" type="button" data-tr="gemma" disabled>번역</button></h3><pre id="avcKo">-</pre></div>
+    <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="tg"> 번역 (TranslateGemma 12B) - 복사에 사용</label> <button class="btn secondary avc-tr1" type="button" data-tr="tg" disabled>번역</button></h3><pre id="avcKoTg">-</pre></div>
   </div>
   <div class="avc-box avc-copy" id="avcCopy" hidden>
     <h3>복사 (누르면 그 항목만 복사)</h3>
@@ -194,16 +196,17 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     copyRows();
   }
   document.querySelectorAll('[name=avcUse]').forEach(r => r.addEventListener('change', useKo));
-  async function translate() {
+  // Translation waits until it is asked for: one model by its own "번역", both by "모두 번역" or "검색 (자동번역)".
+  // One after the other: each model pushes the other out of memory.
+  async function translate(models) {
     const text = $('avcJa').textContent.trim();
     if (!text || text === '-') return;
     const my = ++seq;
-    kos = {};
-    $(KO.gemma).textContent = '번역 중... (모델을 올리는 데 1~2분 걸릴 수 있습니다)';
-    $(KO.tg).textContent = 'Gemma4 번역이 끝나면 시작합니다';
-    for (const model of ['gemma', 'tg']) {
+    models.forEach((m, k) => { delete kos[m]; $(KO[m]).textContent = k ? '앞 번역이 끝나면 시작합니다' : '번역 중... (모델을 올리는 데 1~2분 걸릴 수 있습니다)'; });
+    useKo();
+    for (const model of models) {
       if (my !== seq) return;
-      if (model === 'tg') $(KO.tg).textContent = '번역 중... (모델을 바꿔 올립니다)';
+      $(KO[model]).textContent = '번역 중... (모델을 올리는 데 1~2분 걸릴 수 있습니다)';
       try {
         const r = await fetch('<?= site_url('avcode/translate') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ text, code: rows.code || '', model }) });
         const j = await r.json();
@@ -213,6 +216,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       } catch (e) { if (my === seq) $(KO[model]).textContent = '번역 실패: ' + e.message; }
     }
   }
+  const trOn = on => { $('avcTr').disabled = !on; document.querySelectorAll('[data-tr]').forEach(b => { b.disabled = !on; }); };
+  document.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', () => translate([b.dataset.tr])));
+  let autoTr = false;   // set by "검색 (자동번역)" for the search it starts
+  $('avcGoTr').addEventListener('click', () => { autoTr = true; $('avcForm').requestSubmit(); });
 
   // "sone 720" (typed or pasted) -> "SONE-720": capitals, a hyphen for the gap
   const tidy = v => { v = v.replace(/^\s+/, '').toUpperCase().replace(/[\s-]+/g, '-'); return v.includes('-') ? v : v.replace(/^(.*?[A-Z])(\d+)$/, '$1-$2'); };   // "abw296" too: letters, hyphen, number
@@ -220,11 +227,12 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 
   $('avcForm').addEventListener('submit', async ev => {
     ev.preventDefault();
+    const auto = autoTr; autoTr = false;
     const q = tidy($('avcQ').value).replace(/^-+|-+$/g, '');
     $('avcQ').value = q;
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
-    $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; $('avcTr').disabled = true; ++seq;
+    $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; trOn(false); kos = {}; ++seq;
     $('avcCover').hidden = true; $('avcCopy').hidden = true; $('nfoBox').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
     let d;
     const ext = viaExt(q.toUpperCase().replace(/[^A-Z0-9-]/g, ''));   // runs beside the server's search
@@ -255,10 +263,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     rows = { code: d.code, cast: (av && av.cast) || [], title_ja: r.title_ja || m.title || '', release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
     copyRows();
     nfoStart(d.code, (av && av.cast) || [], r.actresses || []);
-    $('avcTr').disabled = false;
-    translate();
+    trOn(true);
+    if (auto) translate(['gemma', 'tg']);
   });
-  $('avcTr').addEventListener('click', translate);
+  $('avcTr').addEventListener('click', () => translate(['gemma', 'tg']));
   // Cover crop: sel = {x, y, w, h} as fractions of the picture, so it survives resizing of the page
   let sel = { x: 0, y: 0, w: 1, h: 1 }, code = '';
   const FRONT = 0.472;   // DVD jacket scan: back | spine | front; the front is about the right 47%
