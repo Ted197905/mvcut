@@ -168,7 +168,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return { url, search, cast, count: new Set(hits.map((m) => m[1])).size };
     };
     const safe = (f) => f().catch((e) => ({ error: String((e && e.message) || e) }));
-    Promise.all([safe(missav), safe(avdbs)]).then(([m, a]) => reply({ ok: true, missav: m, avdbs: a }));
+    // only: 'avdbs' (폴더 NFO asks for the cast alone, 1.14.2)
+    Promise.all([msg.only === 'avdbs' ? null : safe(missav), safe(avdbs)]).then(([m, a]) => reply({ ok: true, missav: m, avdbs: a }));
     return true;
   }
   // fallback path: some pages block the content script's own fetch

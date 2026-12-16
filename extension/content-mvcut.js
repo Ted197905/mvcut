@@ -41,7 +41,7 @@ window.addEventListener('message', (e) => {
   if (d && d.source === 'mvcut' && d.type === 'avcode') {
     const back = (o) => window.postMessage({ source: 'mvcut-ext', type: 'avcode-result', req: String(d.req || ''), ...o }, location.origin);
     try {
-      chrome.runtime.sendMessage({ type: 'avcode', code: String(d.code || '') }).then((r) => {
+      chrome.runtime.sendMessage({ type: 'avcode', code: String(d.code || ''), only: String(d.only || '') }).then((r) => {
         const m = (r && r.missav) || { error: '응답 없음' };
         if (m.html) {   // parsed here (the service worker has no DOMParser): title, description, "label: value" rows
           const doc = new DOMParser().parseFromString(m.html, 'text/html');

@@ -14,6 +14,7 @@ $routes->post('register', 'Auth::attemptRegister');
 $routes->post('logout', 'Auth::logout');
 $routes->get('session/expired', 'Auth::expired');
 $routes->get('share/(:num)/(:num)/([a-f0-9]{64})', 'Media::share/$1/$2/$3');
+$routes->get('actorimg/([a-z0-9_-]+\.jpg)', 'Avcode::actorimg/$1');   // actress photos for NFO files (Plex reads them without a login)
 $routes->get('share-hw/(:num)/(:num)/([a-f0-9]{64})', 'Collect::share/$1/$2/$3');
 
 // YouTube downloads + subtitles + summary: public, no login
@@ -219,6 +220,9 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('search', 'Avcode::search');
         $routes->get('proxy', 'Avcode::proxy');
         $routes->get('image', 'Avcode::image');
+        $routes->get('folder', 'Avcode::folder');
+        $routes->get('cast', 'Avcode::cast');
+        $routes->post('nfo', 'Avcode::nfo');
         $routes->post('translate', 'Avcode::translate');
     });
 
