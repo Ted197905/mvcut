@@ -59,6 +59,7 @@ $I = [
   'settings' => '<circle cx="12" cy="12" r="3"/><path d="M12 2.800v2.400M12 18.800v2.400M2.800 12h2.400M18.800 12h2.400M5.500 5.500l1.700 1.700M16.800 16.800l1.700 1.700M5.500 18.500l1.700-1.700M16.800 7.200l1.700-1.700"/>',
   'admin'    => '<circle cx="12" cy="8" r="3.500"/><path d="M5 20c.600-3.600 3.400-5.500 7-5.500s6.400 1.900 7 5.500"/>',
   'qwen'     => '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9.500 9.500h5v5h-5zM9 2.500v2.500M15 2.500v2.500M9 19v2.500M15 19v2.500M2.500 9H5M2.500 15H5M19 9h2.500M19 15h2.500"/>',
+  'avcode'   => '<circle cx="10.500" cy="10.500" r="6"/><path d="M15 15l5.500 5.500M8 10.500h5"/>',
   'logs'     => '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/>',
   'out'      => '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4M19 12H9"/>',
 ];
@@ -84,7 +85,7 @@ $link = static fn (string $path, string $key, string $label, string $cls, string
       <?= $link('xquote', 'xquote', '인용 대상', $on('xquote')) ?>
     <?php endif ?>
     <div class="nav-sec">수집</div>
-    <?php if ($admin): ?><?= $link('collect', 'collect', '수집', $on('collect')) ?><?php endif ?>
+    <?php if ($admin): ?><?= $link('collect', 'collect', '수집', $on('collect')) ?><?= $link('avcode', 'avcode', '품번 검색', $on('avcode')) ?><?php endif ?>
     <?= $link('keywords', 'keywords', '키워드', $on('keywords')) ?>
     <div class="nav-sec">X</div>
     <?= $link('xwatch', 'xwatch', 'X 관리', $on('xwatch')) ?>

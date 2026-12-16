@@ -214,6 +214,13 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->post('unload', 'Qwen::unload');
     });
 
+    $routes->group('avcode', ['filter' => 'admin'], static function (RouteCollection $routes) {
+        $routes->get('', 'Avcode::index');
+        $routes->get('search', 'Avcode::search');
+        $routes->get('proxy', 'Avcode::proxy');
+        $routes->post('translate', 'Avcode::translate');
+    });
+
     $routes->group('ops', ['filter' => 'admin'], static function (RouteCollection $routes) {
         $routes->get('status', 'Ops::status');
         $routes->post('switch', 'Ops::switch');

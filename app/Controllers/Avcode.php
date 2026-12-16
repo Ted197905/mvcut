@@ -1,0 +1,175 @@
+<?php
+
+namespace App\Controllers;
+
+use App\Libraries\Ops as O;
+
+/**
+ * /avcode - admin only. Product code lookup: avdbs / r18.dev / Google Images ("code", "code cover") in iframes through
+ * a proxy (the sites refuse framing), Japanese info from missav (text only, no frame) and r18.dev JSON, translated to
+ * Korean by the local Gemma4 (Qwen::MODELS['gemma']).
+ */
+class Avcode extends BaseController
+{
+    // avdbs search path is not verified (the site answered empty to an outside fetch); change here if it differs
+    private const AVDBS = 'https://www.avdbs.com/menu/search.php?kwd=%s';
+    private const MISSAV = 'https://missav123.com/dm285/ja/%s';
+    private const R18_DVD = 'https://r18.dev/videos/vod/movies/detail/-/dvd_id=%s/json';
+    private const R18_COMBINED = 'https://r18.dev/videos/vod/movies/detail/-/combined=%s/json';
+    /** hosts /avcode/proxy may fetch (it must not be an open proxy) */
+    private const PROXY_HOSTS = ['avdbs.com', 'r18.dev', 'google.com', 'gstatic.com'];
+    private const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+    /** missav info rows, in page order */
+    private const LABELS = ['配信開始日', '品番', 'タイトル', '女優', '男優', 'ジャンル', 'シリーズ', 'メーカー', '監督', 'レーベル'];
+
+    public function index()
+    {
+        return view('avcode/index', ['title' => '품번 검색']);
+    }
+
+    private static function code(string $q): string
+    {
+        return strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', trim($q)));
+    }
+
+    /** [status, body, final url] */
+    private static function get(string $url, int $timeout = 20): array
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5, CURLOPT_TIMEOUT => $timeout,
+            CURLOPT_ENCODING => '', CURLOPT_USERAGENT => self::UA,
+            CURLOPT_HTTPHEADER => ['Accept-Language: ja,ko;q=0.9,en;q=0.8'],
+        ]);
+        $body = curl_exec($ch);
+        $res = [(int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $body === false ? '' : (string) $body,
+                (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL), $body === false ? curl_error($ch) : ''];
+        curl_close($ch);
+        return $res;
+    }
+
+    /** HTML -> lines; block tags break lines, inline tags do not (so "label: <a>value</a>" stays on one line) */
+    private static function text(string $html): string
+    {
+        $html = preg_replace('#<(script|style|noscript|svg)\b[^>]*>.*?</\1>#is', ' ', $html);
+        $html = preg_replace('#<(br|/?(div|p|li|ul|ol|h[1-6]|tr|table|section|article|header|footer|nav|dd|dt|dl))\b[^>]*>#i', "\n", $html);
+        $t = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $lines = array_map(static fn ($l) => trim(preg_replace('/[ \t\x{3000}]+/u', ' ', $l)), explode("\n", $t));
+        return implode("\n", array_values(array_filter($lines, static fn ($l) => $l !== '')));
+    }
+
+    private static function meta(string $html, string $prop): string
+    {
+        if (preg_match('#<meta[^>]+(?:property|name)=["\']' . preg_quote($prop, '#') . '["\'][^>]+content=["\']([^"\']*)#i', $html, $m)
+            || preg_match('#<meta[^>]+content=["\']([^"\']*)["\'][^>]+(?:property|name)=["\']' . preg_quote($prop, '#') . '["\']#i', $html, $m)) {
+            return trim(html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+        return '';
+    }
+
+    private function missav(string $code): array
+    {
+        $url = sprintf(self::MISSAV, strtolower($code));
+        [$st, $html, , $err] = self::get($url);
+        if ($st !== 200) return ['url' => $url, 'error' => $err ?: "HTTP $st"];
+        $text = self::text($html);
+        $title = preg_match('#<h1\b[^>]*>(.*?)</h1>#is', $html, $m) ? trim(html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8')) : self::meta($html, 'og:title');
+        $info = [];
+        foreach (explode("\n", $text) as $line) {
+            foreach (self::LABELS as $lb) {
+                if (! isset($info[$lb]) && preg_match('/^' . preg_quote($lb, '/') . '\s*[:：]\s*(.+)$/u', $line, $m)) $info[$lb] = trim($m[1]);
+            }
+        }
+        return ['url' => $url, 'title' => $title, 'description' => self::meta($html, 'og:description') ?: self::meta($html, 'description'),
+                'info' => $info, 'found' => $title !== '' || $info];
+    }
+
+    private function r18(string $code): array
+    {
+        [$st, $body, , $err] = self::get(sprintf(self::R18_DVD, rawurlencode($code)));
+        $d = $st === 200 ? json_decode($body, true) : null;
+        if (! is_array($d)) return ['error' => $err ?: "HTTP $st"];
+        if (! empty($d['content_id'])) {
+            [$st2, $b2] = self::get(sprintf(self::R18_COMBINED, rawurlencode((string) $d['content_id'])));
+            $c = $st2 === 200 ? json_decode($b2, true) : null;
+            if (is_array($c)) $d = array_merge($d, $c);
+        }
+        // field names differ between endpoints: keep every *_ja value and every value written in kana/kanji
+        $ja = [];
+        $walk = static function ($k, $v) use (&$walk, &$ja) {
+            if (is_string($v) && (str_ends_with($k, '_ja') || preg_match('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u', $v))) $ja[$k . ': ' . $v] = true;
+            elseif (is_array($v)) foreach ($v as $kk => $vv) $walk(is_int($kk) ? $k : ($k === '' ? $kk : "$k.$kk"), $vv);
+        };
+        $walk('', $d);
+        return ['content_id' => $d['content_id'] ?? '', 'release_date' => $d['release_date'] ?? '', 'runtime' => $d['runtime_mins'] ?? ($d['runtime_minutes'] ?? ''),
+                'ja' => array_keys($ja)];
+    }
+
+    /** GET /avcode/search?q=NNPJ-567 */
+    public function search()
+    {
+        $code = self::code((string) $this->request->getGet('q'));
+        if (strlen($code) < 3) return $this->response->setStatusCode(400)->setJSON(['error' => '품번을 입력하세요.']);
+        $e = rawurlencode($code);
+        session_write_close();
+        return $this->response->setJSON([
+            'code' => $code,
+            'frames' => [
+                ['avdbs', sprintf(self::AVDBS, $e)],
+                ['r18.dev', "https://r18.dev/videos/vod/movies/detail/-/dvd_id=$e/"],
+                ['Google "' . $code . '"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode('"' . $code . '"')],
+                ['Google "' . $code . ' cover"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode($code . ' cover')],
+            ],
+            'missav' => $this->missav($code),
+            'r18' => $this->r18($code),
+        ]);
+    }
+
+    /** GET /avcode/proxy?url= - fetched here so X-Frame-Options / CSP of the site do not reach the iframe */
+    public function proxy()
+    {
+        $url = (string) $this->request->getGet('url');
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $ok = preg_match('#^https://#i', $url) && array_filter(self::PROXY_HOSTS, static fn ($h) => $host === $h || str_ends_with($host, '.' . $h));
+        if (! $ok) return $this->response->setStatusCode(400)->setBody('허용되지 않은 주소');
+        session_write_close();
+        [$st, $html, $final, $err] = self::get($url);
+        if ($html === '') return $this->response->setStatusCode(502)->setBody('가져오기 실패: ' . esc($err ?: "HTTP $st"));
+        $html = preg_replace('#<meta[^>]+http-equiv=["\']?Content-Security-Policy[^>]*>#i', '', $html);
+        $base = '<base href="' . esc($final, 'attr') . '" target="_blank">';
+        $html = preg_match('#<head\b[^>]*>#i', $html) ? preg_replace('#(<head\b[^>]*>)#i', '$1' . $base, $html, 1) : $base . $html;
+        return $this->response->setStatusCode($st ?: 200)->setContentType('text/html; charset=UTF-8')->setBody($html);
+    }
+
+    /** POST /avcode/translate JSON {text} -> {ko} with the Gemma4 chat model */
+    public function translate()
+    {
+        $text = mb_substr(trim((string) (($this->request->getJSON(true) ?: [])['text'] ?? '')), 0, 12000);
+        if ($text === '') return $this->response->setStatusCode(400)->setJSON(['error' => '번역할 내용이 없습니다.']);
+        $m = Qwen::MODELS['gemma'];
+        session_write_close();
+        set_time_limit(0);
+        O::hold();   // like the chat pages: the automatic work waits and its models leave the GPU
+        O::unloadOthers($m['model']);
+        $payload = [
+            'model' => $m['model'], 'stream' => false, 'keep_alive' => (O::HOLD_AFTER / 60) . 'm',
+            'messages' => [
+                ['role' => 'system', 'content' => '일본어를 자연스러운 한국어로 번역하는 번역가. 줄 구조와 "키:" 부분은 그대로 두고 값만 번역한다. 품번, 날짜, 숫자, 영문 이름은 그대로 둔다. 번역문만 출력한다.'],
+                ['role' => 'user', 'content' => $text],
+            ],
+            'options' => ['temperature' => 0.2, 'num_ctx' => 8192] + (isset($m['num_gpu']) ? ['num_gpu' => $m['num_gpu']] : []),
+        ];
+        $url = rtrim(getenv('OLLAMA_URL') ?: 'http://localhost:11434', '/') . '/api/chat';
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 600,
+                                CURLOPT_HTTPHEADER => ['Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE)]);
+        $r = curl_exec($ch);
+        $err = curl_error($ch);
+        curl_close($ch);
+        O::hold();
+        $d = $r === false ? null : json_decode($r, true);
+        $ko = trim((string) ($d['message']['content'] ?? ''));
+        if ($ko === '') return $this->response->setStatusCode(502)->setJSON(['error' => 'Gemma4: ' . ($d['error'] ?? $err ?: '빈 응답')]);
+        return $this->response->setJSON(['ko' => $ko]);
+    }
+}
