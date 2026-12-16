@@ -166,7 +166,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   }
 
   // "sone 720" (typed or pasted) -> "SONE-720": capitals, a hyphen for the gap
-  const tidy = v => v.replace(/^\s+/, '').toUpperCase().replace(/[\s-]+/g, '-');
+  const tidy = v => { v = v.replace(/^\s+/, '').toUpperCase().replace(/[\s-]+/g, '-'); return v.includes('-') ? v : v.replace(/^(.*?[A-Z])(\d+)$/, '$1-$2'); };   // "abw296" too: letters, hyphen, number
   $('avcQ').addEventListener('input', () => { const v = tidy($('avcQ').value); if (v !== $('avcQ').value) $('avcQ').value = v; });
 
   $('avcForm').addEventListener('submit', async ev => {

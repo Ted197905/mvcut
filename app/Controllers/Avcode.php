@@ -27,7 +27,8 @@ class Avcode extends BaseController
 
     private static function code(string $q): string
     {
-        return strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', preg_replace('/[\s-]+/u', '-', trim($q))));   // "sone 720" -> SONE-720
+        $c = strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', preg_replace('/[\s-]+/u', '-', trim($q))));   // "sone 720" -> SONE-720
+        return str_contains($c, '-') ? $c : preg_replace('/^(.*?[A-Z])(\d+)$/', '$1-$2', $c);   // "ABW296" -> ABW-296: letters, hyphen, number
     }
 
     /** [status, body, final url] */
