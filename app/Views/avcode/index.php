@@ -55,6 +55,12 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .act-row .btn { padding: 4px 10px; font-size: 13px; }
 .nfo-info { display: grid; grid-template-columns: 110px 1fr; gap: 2px 10px; margin-top: 6px; font-size: 13px; }
 .nfo-info b { color: var(--label2); font-weight: 600; } .nfo-info span { overflow-wrap: anywhere; }
+.sq-layer { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.sq-layer[hidden] { display: none; }
+.sq-card { background: var(--bg-elev); border-radius: 16px; padding: 16px; max-width: 96vw; max-height: 96vh; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.4); }
+.sq-card h3 { margin: 0 0 10px; font-size: 13px; color: var(--label2); font-weight: 600; }
+.sq-wrap { overflow: hidden; border-radius: 8px; display: inline-block; line-height: 0; }
+.sq-wrap img { max-width: 88vw; max-height: 68vh; }
 .fd-row { display: flex; gap: 10px; align-items: center; font-size: 14px; padding: 4px 0; }
 .fd-row button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 13px; text-decoration: underline; }
 .nfo-actor button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 16px; }
@@ -84,9 +90,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div class="nfo-actors" id="nfoMatched" style="margin:0 0 6px"></div>
     <div id="nfoFiles"></div>
   </div>
-  <div class="avc-box avc-cover" id="avcCover" hidden>
-    <h3>표지 (r18.dev) <span class="avc-st" id="avcCropSt"></span></h3>
+  <div class="avc-box avc-cover" id="avcCover">
+    <h3>표지 (r18.dev 또는 올린 이미지) <span class="avc-st" id="avcCropSt"></span></h3>
     <div class="avc-bar">
+      <label class="btn secondary">이미지 올리기<input type="file" id="avcUp" accept="image/*" hidden></label>
       <button class="btn secondary" type="button" data-crop="all">전체</button>
       <button class="btn secondary" type="button" data-crop="front">앞표지</button>
       <button class="btn secondary" type="button" data-crop="back">뒷표지</button>
@@ -95,6 +102,16 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div class="avc-cropwrap"><div class="avc-crop" id="avcCrop"><img id="avcImg" alt="" draggable="false"><div class="avc-sel" id="avcSel"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div></div>
   </div>
   <div class="avc-refs" id="avcRefs"></div>
+  <div class="sq-layer" id="sqLayer" hidden>
+    <div class="sq-card">
+      <h3>배우 사진 자르기: 네모를 끌어 옮기고, 모서리 점으로 크기를 바꿉니다 <span class="avc-st" id="sqSt"></span></h3>
+      <div class="sq-wrap"><div class="avc-crop" id="sqCrop"><img id="sqImg" alt="" draggable="false"><div class="avc-sel" id="sqSel"><i data-h="se"></i></div></div></div>
+      <div class="avc-bar" style="margin:12px 0 0; justify-content:flex-end">
+        <button class="btn secondary" type="button" id="sqCancel">취소</button>
+        <button class="btn" type="button" id="sqOk">이 부분으로 저장</button>
+      </div>
+    </div>
+  </div>
   <div class="avc-frames" id="avcFrames"></div>
 
   <div class="avc-box avc-nfo">
@@ -233,7 +250,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; trOn(false); kos = {}; ++seq;
-    $('avcCover').hidden = true; $('avcCopy').hidden = true; $('nfoBox').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
+    $('avcCopy').hidden = true; $('nfoBox').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
     let d;
     const ext = viaExt(q.toUpperCase().replace(/[^A-Z0-9-]/g, ''));   // runs beside the server's search
     try {
@@ -278,12 +295,21 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   }
   function cover(url, c) {
     code = c;
-    $('avcCover').hidden = !url;
-    if (!url) return;
+    $('avcCover').hidden = false;
     sel = { x: 0, y: 0, w: 1, h: 1 };
     $('avcImg').onload = draw;
-    $('avcImg').src = '<?= site_url('avcode/image') ?>?url=' + encodeURIComponent(url);
+    if (url) $('avcImg').src = '<?= site_url('avcode/image') ?>?url=' + encodeURIComponent(url);
+    else { $('avcImg').removeAttribute('src'); $('avcCropSt').textContent = '표지 없음: "이미지 올리기"로 직접 넣을 수 있습니다'; }
   }
+  // a picture of one's own (r18.dev's is small or missing): it only goes into this editor, nothing is sent
+  $('avcUp').addEventListener('change', ev => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    sel = { x: 0, y: 0, w: 1, h: 1 };
+    $('avcImg').onload = draw;
+    $('avcImg').src = URL.createObjectURL(f);
+    ev.target.value = '';
+  });
   document.querySelectorAll('[data-crop]').forEach(b => b.addEventListener('click', () => {
     const [x, y, w, h] = PRESET[b.dataset.crop]; sel = { x, y, w, h }; draw();
   }));
@@ -387,6 +413,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   const acRow = a => `<div class="act-row" data-id="${a.id}"><img src="${esc(pic(a))}" alt="" loading="lazy">` +
     ['name:이름 (NFO에 들어감)', 'name_ja:한자', 'name_kana:가나', 'name_romaji:영문'].map(x => { const [k, ph] = x.split(':'); return `<input type="text" data-k="${k}" value="${esc(a[k] || '')}" placeholder="${ph}">`; }).join('') +
     `<label class="btn secondary"${a.id ? '' : ' style="opacity:.4;pointer-events:none"'}>사진 올리기<input type="file" accept="image/jpeg,image/png,image/webp" hidden></label>` +
+    `<button class="btn secondary" type="button" data-recrop${a.thumb ? '' : ' disabled'}>사진 자르기</button>` +
     `<button class="btn" type="button" data-asave>저장</button><span class="avc-st"></span></div>`;
   const acPaint = () => { $('acList').innerHTML = acts.map(acRow).join(''); };
   async function acLoad() {
@@ -408,18 +435,79 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     row.querySelectorAll('input[data-k]').forEach(i => { body[i.dataset.k] = i.value.trim(); });
     try { acPut((await api(U.save, body)).actor, '저장됨'); } catch (e) { row.querySelector('.avc-st').textContent = '실패: ' + e.message; }
   });
-  $('acList').addEventListener('change', async ev => {
-    if (ev.target.type !== 'file' || !ev.target.files[0]) return;
-    const row = ev.target.closest('.act-row'), fd = new FormData(), h = hdr();
-    fd.append('file', ev.target.files[0]);
+  // The square crop layer: sq = {x, y, s} in the picture's own pixels. Resolves with a JPEG blob, or null when cancelled.
+  let sq = { x: 0, y: 0, s: 1 }, sqDone = null;
+  const sqDraw = () => {
+    const im = $('sqImg'), st = $('sqSel').style;
+    st.left = sq.x / im.naturalWidth * 100 + '%'; st.top = sq.y / im.naturalHeight * 100 + '%';
+    st.width = sq.s / im.naturalWidth * 100 + '%'; st.height = sq.s / im.naturalHeight * 100 + '%';
+    $('sqSt').textContent = Math.round(sq.s) + ' x ' + Math.round(sq.s) + ' px';
+  };
+  function squareCrop(src) {
+    return new Promise(done => {
+      sqDone = done;
+      $('sqImg').onload = () => {
+        const im = $('sqImg'), s = Math.min(im.naturalWidth, im.naturalHeight);
+        sq = { x: (im.naturalWidth - s) / 2, y: Math.max(0, (im.naturalHeight - s) * 0.15), s };   // faces sit near the top
+        sqDraw();
+      };
+      $('sqImg').onerror = () => { $('sqLayer').hidden = true; done(null); };
+      $('sqImg').src = src;
+      $('sqLayer').hidden = false;
+    });
+  }
+  const sqEnd = blob => { $('sqLayer').hidden = true; const d = sqDone; sqDone = null; if (d) d(blob); };
+  $('sqCancel').addEventListener('click', () => sqEnd(null));
+  $('sqOk').addEventListener('click', () => {
+    const im = $('sqImg'), out = Math.min(800, Math.round(sq.s));
+    const cv = Object.assign(document.createElement('canvas'), { width: out, height: out });
+    cv.getContext('2d').drawImage(im, sq.x, sq.y, sq.s, sq.s, 0, 0, out, out);
+    cv.toBlob(sqEnd, 'image/jpeg', 0.92);
+  });
+  // drag inside the square moves it, the corner point sizes it, a drag elsewhere on the picture draws a new one
+  $('sqCrop').addEventListener('pointerdown', ev => {
+    const im = $('sqImg'), box = $('sqCrop').getBoundingClientRect(), W = im.naturalWidth, H = im.naturalHeight, k = W / box.width;
+    const at = e => [Math.min(W, Math.max(0, (e.clientX - box.left) * k)), Math.min(H, Math.max(0, (e.clientY - box.top) * k))];
+    const [px, py] = at(ev), s0 = { ...sq };
+    const mode = ev.target.dataset.h ? 'size' : ev.target === $('sqSel') ? 'move' : 'new';
+    const ax = mode === 'new' ? px : s0.x, ay = mode === 'new' ? py : s0.y;   // the corner that stays put
+    ev.preventDefault();
+    $('sqCrop').setPointerCapture(ev.pointerId);
+    const move = e => {
+      const [x, y] = at(e);
+      if (mode === 'move') sq = { s: s0.s, x: Math.min(W - s0.s, Math.max(0, s0.x + x - px)), y: Math.min(H - s0.s, Math.max(0, s0.y + y - py)) };
+      else sq = { x: ax, y: ay, s: Math.max(20, Math.min(Math.max(x - ax, y - ay), W - ax, H - ay)) };
+      sqDraw();
+    };
+    const up = () => { $('sqCrop').removeEventListener('pointermove', move); $('sqCrop').removeEventListener('pointerup', up); $('sqCrop').removeEventListener('pointercancel', up); };
+    $('sqCrop').addEventListener('pointermove', move); $('sqCrop').addEventListener('pointerup', up); $('sqCrop').addEventListener('pointercancel', up);
+  });
+  // a new photo, or the present one again: cut square in the layer, then sent as the actor's photo
+  async function acPhoto(row, src) {
+    const st = row.querySelector('.avc-st'), id = row.dataset.id;
+    const blob = await squareCrop(src);
+    if (!blob) return;
+    const fd = new FormData(), h = hdr();
+    fd.append('file', blob, 'photo.jpg');
     delete h['Content-Type'];   // the browser sets the multipart boundary
-    row.querySelector('.avc-st').textContent = '올리는 중...';
+    st.textContent = '올리는 중...';
     try {
-      const r = await fetch(U.image + '/' + row.dataset.id, { method: 'POST', headers: h, body: fd });
+      const r = await fetch(U.image + '/' + id, { method: 'POST', headers: h, body: fd });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || r.status);
       acPut(j.actor, '사진 바꿈');
-    } catch (e) { row.querySelector('.avc-st').textContent = '실패: ' + e.message; }
+    } catch (e) { st.textContent = '실패: ' + e.message; }
+  }
+  $('acList').addEventListener('change', ev => {
+    if (ev.target.type !== 'file' || !ev.target.files[0]) return;
+    acPhoto(ev.target.closest('.act-row'), URL.createObjectURL(ev.target.files[0]));
+    ev.target.value = '';
+  });
+  $('acList').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-recrop]');
+    if (!b) return;
+    const row = b.closest('.act-row'), a = acts.find(x => String(x.id) === row.dataset.id);
+    if (a && a.thumb) acPhoto(row, pic(a));
   });
   // after the page's own scripts (MV.csrf comes from app.js, which loads after this block)
   window.addEventListener('load', () => { api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
