@@ -158,25 +158,38 @@ class Avcode extends BaseController
         O::hold();   // like the chat pages: the automatic work waits and its models leave the GPU
         O::unloadOthers($m['model']);
         $payload = [
-            'model' => $m['model'], 'stream' => false, 'think' => false, 'keep_alive' => (O::HOLD_AFTER / 60) . 'm',
+            'model' => $m['model'], 'stream' => true, 'think' => false, 'keep_alive' => (O::HOLD_AFTER / 60) . 'm',
             'messages' => [
                 ['role' => 'system', 'content' => '일본어를 자연스러운 한국어로 번역하는 번역가. 줄 구조와 "키:" 부분은 그대로 두고 값만 번역한다. 품번, 날짜, 숫자, 영문 이름은 그대로 둔다. 번역문만 출력한다.'],
                 ['role' => 'user', 'content' => $text],
             ],
-            'options' => ['temperature' => 0.2, 'num_ctx' => 8192, 'num_predict' => 1500] + (isset($m['num_gpu']) ? ['num_gpu' => $m['num_gpu']] : []),
+            'options' => ['temperature' => 0.2, 'repeat_penalty' => 1.15, 'num_ctx' => 8192, 'num_predict' => 1500] + (isset($m['num_gpu']) ? ['num_gpu' => $m['num_gpu']] : []),
         ];
+        // Read as a stream: Gemma4 sometimes repeats one token after the translation is done and Ollama then aborts
+        // ("token repeat limit reached"); without the stream that abort would throw the finished translation away.
+        $buf = $ko = $oerr = '';
+        $line = static function (string $l) use (&$ko, &$oerr): void {
+            $j = json_decode($l, true);
+            if (! is_array($j)) return;
+            $ko .= (string) ($j['message']['content'] ?? '');
+            if (! empty($j['error'])) $oerr = (string) $j['error'];
+        };
         $url = rtrim(getenv('OLLAMA_URL') ?: 'http://localhost:11434', '/') . '/api/chat';
         $ch = curl_init($url);
-        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 280,   // nginx gives up at 300 s
-                               
-                                CURLOPT_HTTPHEADER => ['Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE)]);
-        $r = curl_exec($ch);
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_TIMEOUT => 280,   // nginx gives up at 300 s
+                                CURLOPT_HTTPHEADER => ['Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE),
+                                CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$buf, $line): int {
+                                    $buf .= $chunk;
+                                    while (($p = strpos($buf, "\n")) !== false) { $line(substr($buf, 0, $p)); $buf = substr($buf, $p + 1); }
+                                    return strlen($chunk);
+                                }]);
+        curl_exec($ch);
         $err = curl_error($ch);
         curl_close($ch);
+        $line($buf);
         O::hold();
-        $d = $r === false ? null : json_decode($r, true);
-        $ko = trim((string) ($d['message']['content'] ?? ''));
-        if ($ko === '') return $this->response->setStatusCode(502)->setJSON(['error' => 'Gemma4: ' . ($d['error'] ?? $err ?: '빈 응답')]);
+        $ko = trim(preg_replace('/(.{1,12}?)\1{5,}\s*$/us', '$1', $ko) ?? $ko);   // the repeated tail of an aborted answer
+        if ($ko === '') return $this->response->setStatusCode(502)->setJSON(['error' => 'Gemma4: ' . ($oerr ?: $err ?: '빈 응답')]);
         return $this->response->setJSON(['ko' => $ko]);
     }
 }
