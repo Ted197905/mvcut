@@ -29,6 +29,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-sel i[data-h=nw] { left: -9px; top: -9px; cursor: nwse-resize; } .avc-sel i[data-h=ne] { right: -9px; top: -9px; cursor: nesw-resize; }
 .avc-sel i[data-h=sw] { left: -9px; bottom: -9px; cursor: nesw-resize; } .avc-sel i[data-h=se] { right: -9px; bottom: -9px; cursor: nwse-resize; }
 .avc-cropwrap { overflow: hidden; border-radius: 8px; display: inline-block; max-width: 100%; }
+.avc-refs { display: flex; gap: 6px 18px; flex-wrap: wrap; margin: -4px 4px 12px; font-size: 13px; }
+.avc-refs:empty { display: none; }
+.avc-refs a { color: var(--blue); }
 .avc-frames iframe { width: 100%; height: 640px; border: 0; border-radius: 10px; background: #fff; }
 </style>
 <main class="avc">
@@ -57,6 +60,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     </div>
     <div class="avc-cropwrap"><div class="avc-crop" id="avcCrop"><img id="avcImg" alt="" draggable="false"><div class="avc-sel" id="avcSel"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div></div>
   </div>
+  <div class="avc-refs" id="avcRefs"></div>
   <div class="avc-frames" id="avcFrames"></div>
 </main>
 <script>
@@ -141,7 +145,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcTr').disabled = true;
-    $('avcCover').hidden = true; $('avcCopy').hidden = true;
+    $('avcCover').hidden = true; $('avcCopy').hidden = true; $('avcRefs').innerHTML = '';
     let d;
     const ext = viaExt(q.toUpperCase().replace(/[^A-Z0-9-]/g, ''));   // runs beside the server's search
     try {
@@ -158,7 +162,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       const f = d.frames.find(f => f[0] === 'avdbs');
       if (f) { f[0] = av.url ? 'avdbs' + (av.count > 1 ? ' (결과 ' + av.count + '건 중 품번 일치)' : '') : 'avdbs - ' + av.error; f[1] = av.url || av.search || f[1]; }
     }
-    $('avcFrames').innerHTML = d.frames.map(([t, u, frame]) =>
+    const google = f => f[0].startsWith('Google');   // only links, for reference, under the cover editor
+    $('avcRefs').innerHTML = d.frames.filter(google).map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)} 이미지 검색</a>`).join('');
+    $('avcFrames').innerHTML = d.frames.filter(f => !google(f)).map(([t, u, frame]) =>
       `<div class="avc-box"><h3>${esc(t)} <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></h3>` +
       (frame === false ? '' : `<iframe loading="lazy" referrerpolicy="no-referrer" src="<?= site_url('avcode/proxy') ?>?url=${encodeURIComponent(u)}"></iframe>`) + '</div>').join('');
     $('avcJa').textContent = original(d);
