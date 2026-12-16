@@ -209,6 +209,11 @@ class Avcode extends BaseController
         $err = curl_error($ch);
         curl_close($ch);
         $line($buf);
+        // Gemma4 now and then writes a character as its bytes in text form ("<0xED><0x95><0xA5>" for "핥"): back to the character
+        $ko = preg_replace_callback('/(?:<0x[0-9A-Fa-f]{2}>)+/', static function ($m) {
+            $bytes = hex2bin(preg_replace('/<0x|>/', '', $m[0]));
+            return mb_check_encoding($bytes, 'UTF-8') ? $bytes : '';
+        }, $ko) ?? $ko;
         return [$ko, $oerr ?: $err, round(microtime(true) - $t0, 1)];
     }
 
