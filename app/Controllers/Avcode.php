@@ -158,16 +158,17 @@ class Avcode extends BaseController
         O::hold();   // like the chat pages: the automatic work waits and its models leave the GPU
         O::unloadOthers($m['model']);
         $payload = [
-            'model' => $m['model'], 'stream' => false, 'keep_alive' => (O::HOLD_AFTER / 60) . 'm',
+            'model' => $m['model'], 'stream' => false, 'think' => false, 'keep_alive' => (O::HOLD_AFTER / 60) . 'm',
             'messages' => [
                 ['role' => 'system', 'content' => '일본어를 자연스러운 한국어로 번역하는 번역가. 줄 구조와 "키:" 부분은 그대로 두고 값만 번역한다. 품번, 날짜, 숫자, 영문 이름은 그대로 둔다. 번역문만 출력한다.'],
                 ['role' => 'user', 'content' => $text],
             ],
-            'options' => ['temperature' => 0.2, 'num_ctx' => 8192] + (isset($m['num_gpu']) ? ['num_gpu' => $m['num_gpu']] : []),
+            'options' => ['temperature' => 0.2, 'num_ctx' => 8192, 'num_predict' => 1500] + (isset($m['num_gpu']) ? ['num_gpu' => $m['num_gpu']] : []),
         ];
         $url = rtrim(getenv('OLLAMA_URL') ?: 'http://localhost:11434', '/') . '/api/chat';
         $ch = curl_init($url);
-        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 600,
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 280,   // nginx gives up at 300 s
+                               
                                 CURLOPT_HTTPHEADER => ['Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE)]);
         $r = curl_exec($ch);
         $err = curl_error($ch);
