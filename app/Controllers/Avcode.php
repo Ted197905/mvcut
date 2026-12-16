@@ -120,8 +120,8 @@ class Avcode extends BaseController
             'frames' => [
                 ['avdbs', sprintf(self::AVDBS, $e)],
                 ['r18.dev', $r18Page],
-                ['Google "' . $code . '"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode('"' . $code . '"')],
-                ['Google "' . $code . ' cover"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode($code . ' cover')],
+                ['Google "' . $code . '"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode('"' . $code . '"'), false],   // false: link only (Google Images needs its own scripts and origin, the proxy shows nothing)
+                ['Google "' . $code . ' cover"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode($code . ' cover'), false],
             ],
             'missav' => $this->missav($code),
             'r18' => $r18,

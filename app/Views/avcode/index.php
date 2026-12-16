@@ -84,9 +84,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       if (!r.ok) throw new Error(d.error || r.status);
     } catch (e) { $('avcSt').textContent = '실패: ' + e.message; return; }
     $('avcSt').textContent = d.code;
-    $('avcFrames').innerHTML = d.frames.map(([t, u]) =>
+    $('avcFrames').innerHTML = d.frames.map(([t, u, frame]) =>
       `<div class="avc-box"><h3>${esc(t)} <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></h3>` +
-      `<iframe loading="lazy" referrerpolicy="no-referrer" src="<?= site_url('avcode/proxy') ?>?url=${encodeURIComponent(u)}"></iframe></div>`).join('');
+      (frame === false ? '' : `<iframe loading="lazy" referrerpolicy="no-referrer" src="<?= site_url('avcode/proxy') ?>?url=${encodeURIComponent(u)}"></iframe>`) + '</div>').join('');
     $('avcJa').textContent = original(d);
     $('avcTr').disabled = false;
     translate();
