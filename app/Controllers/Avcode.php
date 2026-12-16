@@ -129,11 +129,14 @@ class Avcode extends BaseController
     public function proxy()
     {
         $url = (string) $this->request->getGet('url');
-        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
-        $ok = preg_match('#^https://#i', $url) && array_filter(self::PROXY_HOSTS, static fn ($h) => $host === $h || str_ends_with($host, '.' . $h));
-        if (! $ok) return $this->response->setStatusCode(400)->setBody('허용되지 않은 주소');
+        $allowed = static fn (string $u): bool => (bool) preg_match('#^https://#i', $u) && array_filter(self::PROXY_HOSTS,
+            static fn ($h) => ($host = strtolower((string) parse_url($u, PHP_URL_HOST))) === $h || str_ends_with($host, '.' . $h));
+        if (! $allowed($url)) return $this->response->setStatusCode(400)->setBody('허용되지 않은 주소');
         session_write_close();
         [$st, $html, $final, $err] = self::get($url);
+        if (! $allowed($final)) return $this->response->setStatusCode(400)->setBody('허용되지 않은 주소로 넘어감');   // a redirect left the list
+        // the page's scripts must not run as this site (they would act with the admin's login): opaque origin
+        $this->response->setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox');
         if ($html === '') return $this->response->setStatusCode(502)->setBody('가져오기 실패: ' . esc($err ?: "HTTP $st"));
         $html = preg_replace('#<meta[^>]+http-equiv=["\']?Content-Security-Policy[^>]*>#i', '', $html);
         $base = '<base href="' . esc($final, 'attr') . '" target="_blank">';
