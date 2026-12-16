@@ -165,9 +165,14 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     }
   }
 
+  // "sone 720" (typed or pasted) -> "SONE-720": capitals, a hyphen for the gap
+  const tidy = v => v.replace(/^\s+/, '').toUpperCase().replace(/[\s-]+/g, '-');
+  $('avcQ').addEventListener('input', () => { const v = tidy($('avcQ').value); if (v !== $('avcQ').value) $('avcQ').value = v; });
+
   $('avcForm').addEventListener('submit', async ev => {
     ev.preventDefault();
-    const q = $('avcQ').value.trim();
+    const q = tidy($('avcQ').value).replace(/^-+|-+$/g, '');
+    $('avcQ').value = q;
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; $('avcTr').disabled = true; ++seq;
