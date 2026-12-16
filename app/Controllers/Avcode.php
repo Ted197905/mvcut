@@ -11,13 +11,11 @@ use App\Libraries\Ops as O;
  */
 class Avcode extends BaseController
 {
-    // avdbs: this address only fills the search box. Results need the site's own search call (extension, background.js 'avcode')
-    private const AVDBS = 'https://www.avdbs.com/menu/search.php?kwd=%s';
     private const MISSAV = 'https://missav123.com/dm285/ja/%s';
     private const R18_DVD = 'https://r18.dev/videos/vod/movies/detail/-/dvd_id=%s/json';
     private const R18_COMBINED = 'https://r18.dev/videos/vod/movies/detail/-/combined=%s/json';
     /** hosts /avcode/proxy may fetch (it must not be an open proxy) */
-    private const PROXY_HOSTS = ['avdbs.com', 'r18.dev', 'google.com', 'gstatic.com'];
+    private const PROXY_HOSTS = ['r18.dev'];
     private const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
     /** missav info rows, in page order */
     private const LABELS = ['配信開始日', '品番', 'タイトル', '女優', '男優', 'ジャンル', 'シリーズ', 'メーカー', '監督', 'レーベル'];
@@ -122,7 +120,6 @@ class Avcode extends BaseController
         return $this->response->setJSON([
             'code' => $code,
             'frames' => [
-                ['avdbs', sprintf(self::AVDBS, $e), false],   // link only: the extension gives the page the detail address
                 ['r18.dev', $r18Page],
                 ['Google "' . $code . '"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode('"' . $code . '"'), false],   // false: link only (Google Images needs its own scripts and origin, the proxy shows nothing)
                 ['Google "' . $code . ' cover"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode($code . ' cover'), false],

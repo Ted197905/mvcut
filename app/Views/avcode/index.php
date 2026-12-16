@@ -49,6 +49,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   <div class="avc-box avc-copy" id="avcCopy" hidden>
     <h3>복사 (누르면 그 항목만 복사)</h3>
     <div id="avcRows"></div>
+    <div class="avc-refs" id="avcLinks" style="margin:10px 10px 2px"></div>
   </div>
   <div class="avc-box avc-cover" id="avcCover" hidden>
     <h3>표지 (r18.dev) <span class="avc-st" id="avcCropSt"></span></h3>
@@ -135,7 +136,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       const r = await fetch('<?= site_url('avcode/translate') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ text }) });
       const j = await r.json();
       if (my === seq) $('avcKo').textContent = j.ko || ('번역 실패: ' + (j.error || r.status));
-      if (my === seq && j.ko) { rows.title_ko = line(j.ko, 'title_ja') || line(j.ko, 'title'); rows.plot_ko = line(j.ko, 'description'); copyRows(); }
+      if (my === seq && j.ko) { const t = (line(j.ko, 'title_ja') || line(j.ko, 'title')).replace(new RegExp('^' + rows.code + '\\s*', 'i'), '');
+        rows.title_ko = t ? rows.code + ' ' + t : '';   // the code in front, as it is
+        rows.plot_ko = line(j.ko, 'description'); copyRows(); }
     } catch (e) { if (my === seq) $('avcKo').textContent = '번역 실패: ' + e.message; }
   }
 
@@ -145,7 +148,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcTr').disabled = true;
-    $('avcCover').hidden = true; $('avcCopy').hidden = true; $('avcRefs').innerHTML = '';
+    $('avcCover').hidden = true; $('avcCopy').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
     let d;
     const ext = viaExt(q.toUpperCase().replace(/[^A-Z0-9-]/g, ''));   // runs beside the server's search
     try {
@@ -158,10 +161,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('avcSt').textContent = d.code + (x ? '' : ' · 크롬 확장 없음: missav / avdbs 생략');
     if (x && x.missav) d.missav = x.missav;
     const av = x && x.avdbs;
-    if (av) {   // the avdbs box: the work's own page when found, the search (with its number) otherwise
-      const f = d.frames.find(f => f[0] === 'avdbs');
-      if (f) { f[0] = av.url ? 'avdbs' + (av.count > 1 ? ' (결과 ' + av.count + '건 중 품번 일치)' : '') : 'avdbs - ' + av.error; f[1] = av.url || av.search || f[1]; }
-    }
+    // shortcuts under the copy rows: the final pages the extension reached (avdbs: its search when no work was found)
+    const links = [];
+    if (x && x.missav && x.missav.url) links.push(['missav 바로가기', x.missav.url]);
+    if (av && (av.url || av.search)) links.push([av.url ? 'avdbs 바로가기' : 'avdbs 검색 (' + av.error + ')', av.url || av.search]);
+    $('avcLinks').innerHTML = links.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`).join('');
     const google = f => f[0].startsWith('Google');   // only links, for reference, under the cover editor
     $('avcRefs').innerHTML = d.frames.filter(google).map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)} 이미지 검색</a>`).join('');
     $('avcFrames').innerHTML = d.frames.filter(f => !google(f)).map(([t, u, frame]) =>
