@@ -19,6 +19,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-tabs button { border: 0; background: rgba(127,127,127,.14); color: var(--label2); border-radius: 8px; padding: 6px 16px; font: inherit; font-size: 14px; cursor: pointer; }
 .avc-tabs button.on { background: var(--blue); color: #fff; font-weight: 600; }
 [data-body][hidden] { display: none; }
+.avc-nfo textarea { width: min(720px, 100%); font: inherit; font-size: 14px; padding: 8px 12px; border: 1px solid var(--separator); border-radius: 10px; background: var(--bg-elev); color: var(--label); }
+.dp-g { border-top: 1px solid var(--separator); padding: 10px 2px; }
+.dp-g h4 { margin: 0 0 6px; font-size: 14px; } .dp-g h4 span { font-weight: 400; color: var(--label2); font-size: 12px; margin-left: 6px; }
+.dp-f { display: grid; grid-template-columns: 1fr 90px; gap: 12px; font-size: 13px; padding: 2px 0; }
+.dp-f span:first-child { overflow-wrap: anywhere; } .dp-f span:last-child { text-align: right; color: var(--label2); white-space: nowrap; }
 .avc-frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
 .avc-frames .avc-box { padding: 8px; }
 .avc-frames h3 { display: flex; gap: 8px; align-items: baseline; }
@@ -88,6 +93,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   <div class="avc-tabs" id="avcTabs">
     <button type="button" data-tab="search" class="on">검색</button>
     <button type="button" data-tab="actors">배우 <span id="acCount"></span></button>
+    <button type="button" data-tab="dups">중복 검색</button>
   </div>
   <div data-body="search">
   <form class="avc-bar" id="avcForm">
@@ -139,6 +145,17 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       <button class="btn" type="button" id="fdAdd">폴더 추가</button>
       <button class="btn secondary" type="button" id="fdRe">영상 목록 다시 읽기</button>
     </div>
+  </div>
+  </div>
+  <div data-body="dups" hidden>
+  <div class="avc-box avc-nfo" style="margin-top:0">
+    <h3>중복 검색: 아래 폴더들(하위 폴더 포함)에서 같은 품번의 영상을 찾습니다. 파일명 전체가 아니라 품번으로 비교합니다 (ABW-296, abw296, abw_296, ABW-0296은 같은 품번)</h3>
+    <textarea id="dpDirs" rows="4" placeholder="한 줄에 폴더 하나&#10;U:\JAV_Actor_PLEX&#10;V:\PLEX_AV" spellcheck="false"></textarea>
+    <div class="avc-bar" style="margin:8px 0 0">
+      <button class="btn" type="button" id="dpGo">검색</button>
+      <span class="avc-st" id="dpSt"></span>
+    </div>
+    <div id="dpList"></div>
   </div>
   </div>
   <div data-body="actors" hidden>
@@ -527,10 +544,26 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   function tab(name) {
     document.querySelectorAll('#avcTabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
     document.querySelectorAll('[data-body]').forEach(d => { d.hidden = d.dataset.body !== name; });
-    history.replaceState(null, '', name === 'actors' ? '#actors' : location.pathname + location.search);
+    history.replaceState(null, '', name === 'search' ? location.pathname + location.search : '#' + name);
   }
   $('avcTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-tab]'); if (b) tab(b.dataset.tab); });
-  if (location.hash === '#actors') tab('actors');
+  if (['#actors', '#dups'].includes(location.hash)) tab(location.hash.slice(1));
+
+  // ---- 중복 검색: scans only when "검색" is pressed
+  const size = b => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(0) + ' MB';
+  $('dpGo').addEventListener('click', async () => {
+    const folders = $('dpDirs').value.split('\n').map(l => l.trim()).filter(Boolean);
+    if (!folders.length) return;
+    $('dpSt').textContent = '읽는 중... (영상이 많으면 오래 걸립니다)'; $('dpList').innerHTML = '';
+    try {
+      const j = await api('<?= site_url('avcode/dups') ?>', { folders });
+      $('dpDirs').value = j.folders.join('\n');
+      $('dpSt').textContent = `영상 ${j.videos}개 · 품번 ${j.codes}종 · 중복 품번 ${j.groups.length}개 · 품번 없는 파일 ${j.nocode}개` + (j.bad.length ? ' · 못 찾은 폴더: ' + j.bad.join(', ') : '');
+      $('dpList').innerHTML = j.groups.map(g => `<div class="dp-g"><h4>${esc(g.code)}<span>${g.files.length}개</span></h4>` +
+        g.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${size(f.size)}</span></div>`).join('') + '</div>').join('')
+        || '<div class="avc-st" style="padding:10px 2px">중복된 품번이 없습니다.</div>';
+    } catch (e) { $('dpSt').textContent = '실패: ' + e.message; }
+  });
 
   // ---- 배우 관리
   let acts = [];
@@ -711,7 +744,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('acSt').textContent = `avdbs 갱신 끝: ${ok} / ${ids.length}명`;
   });
   // after the page's own scripts (MV.csrf comes from app.js, which loads after this block)
-  window.addEventListener('load', () => { histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
+  window.addEventListener('load', () => { api('<?= site_url('avcode/dups') ?>').then(j => { $('dpDirs').value = j.folders.join('\n'); }).catch(() => {}); histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
 
 })();
 </script>

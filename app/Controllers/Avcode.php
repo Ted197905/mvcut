@@ -892,6 +892,55 @@ class Avcode extends BaseController
         return $this->response->setJSON(['ok' => true, 'nfo' => self::win($nfo), 'actors' => self::nfoRead($nfo)[1], 'info' => self::nfoInfo($nfo)]);
     }
 
+    /**
+     * 중복 검색 tab. GET /avcode/dups -> the folders asked the last time (the registered ones the first time).
+     * POST JSON {folders: [paths]} -> every video under them (6 levels) read for its product code - letters, hyphen or
+     * underscore or blank or nothing, number: "ABW-296", "abw296", "abw_296 2", "ABW-0296" are one code - and the codes
+     * that more than one file has, each file with its size.
+     */
+    public function dups()
+    {
+        session_write_close();
+        if ($this->request->getMethod() !== 'POST') {
+            $list = self::store('dupfolders') ?: self::store('folders');
+            return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $list)]);
+        }
+        $dirs = $bad = [];
+        foreach ((array) (($this->request->getJSON(true) ?: [])['folders'] ?? []) as $p) {
+            if (trim((string) $p) === '') continue;
+            $d = self::drive((string) $p);
+            if ($d !== null && is_dir($d)) $dirs[$d] = true; else $bad[] = trim((string) $p);
+        }
+        $dirs = array_keys($dirs);
+        if (! $dirs) return $this->response->setStatusCode(400)->setJSON(['error' => '폴더를 찾을 수 없습니다 (이 PC 드라이브의 경로만: 예 T:\\영상)' . ($bad ? ': ' . implode(', ', $bad) : '')]);
+        self::store('dupfolders', $dirs);
+        set_time_limit(600);
+        $by = [];
+        $seen = [];
+        $n = $nocode = 0;
+        foreach ($dirs as $dir) {
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
+            $it->setMaxDepth(6);
+            foreach ($it as $f) {
+                if (! $f->isFile() || ! in_array(strtolower($f->getExtension()), self::VIDEO, true)) continue;
+                $path = $f->getPathname();
+                if (isset($seen[$path])) continue;   // a folder given inside another one
+                $seen[$path] = true;
+                $n++;
+                if (! preg_match('/(?<![A-Za-z])([A-Za-z]{2,6})[-_ ]?(\d{2,5})(?!\d)/', $f->getBasename('.' . $f->getExtension()), $m)) { $nocode++; continue; }
+                $by[strtoupper($m[1]) . '-' . str_pad(ltrim($m[2], '0'), 3, '0', STR_PAD_LEFT)][] = ['show' => self::win($path), 'size' => (int) $f->getSize()];
+            }
+        }
+        $groups = [];
+        foreach ($by as $code => $files) {
+            if (count($files) < 2) continue;
+            usort($files, static fn ($a, $b) => $b['size'] <=> $a['size']);
+            $groups[] = ['code' => $code, 'files' => $files];
+        }
+        usort($groups, static fn ($a, $b) => strnatcasecmp($a['code'], $b['code']));
+        return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $dirs), 'bad' => $bad, 'videos' => $n, 'nocode' => $nocode, 'codes' => count($by), 'groups' => $groups]);
+    }
+
     /** GET /actorimg/<actor id>.jpg - the actor's photo, whatever its real type; no login (Plex fetches it) */
     public function actorimg(string $img)
     {

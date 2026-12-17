@@ -225,6 +225,8 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('cover/(auto|up)/([A-Za-z0-9-]+)', 'Avcode::coverGet/$1/$2');
         $routes->post('cover/([A-Za-z0-9-]+)', 'Avcode::coverUp/$1');
         $routes->post('poster', 'Avcode::poster');
+        $routes->get('dups', 'Avcode::dups');
+        $routes->post('dups', 'Avcode::dups');
         $routes->get('folders', 'Avcode::folders');
         $routes->post('folders', 'Avcode::folders');
         $routes->get('files', 'Avcode::files');
