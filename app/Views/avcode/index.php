@@ -560,7 +560,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       $('dpDirs').value = j.folders.join('\n');
       $('dpSt').textContent = `영상 ${j.videos}개 · 품번 ${j.codes}종 · 중복 품번 ${j.groups.length}개 · 품번 없는 파일 ${j.nocode}개` + (j.bad.length ? ' · 못 찾은 폴더: ' + j.bad.join(', ') : '');
       $('dpList').innerHTML = j.groups.map(g => `<div class="dp-g"><h4>${esc(g.code)}<span>${g.files.length}개</span></h4>` +
-        g.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${size(f.size)}</span></div>`).join('') + '</div>').join('')
+        g.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span></div>`).join('') + '</div>').join('')
         || '<div class="avc-st" style="padding:10px 2px">중복된 품번이 없습니다.</div>';
     } catch (e) { $('dpSt').textContent = '실패: ' + e.message; }
   });

@@ -902,6 +902,27 @@ class Avcode extends BaseController
      */
     public function dups()
     {
+        return $this->dupsRun();
+    }
+
+    /**
+     * A video's name (no extension) -> [code, part] or null. "site.com@" in front is the uploader's address, not a code.
+     * "FC2-PPV-2903593" is the FC2 form. What follows the code as a 1-2 digit number or one letter A-H is the part of
+     * a split file ("savr00839_1_8k" -> SAVR-839 part 1, "ABC-123-B" -> part B).
+     */
+    public static function nameCode(string $name): ?array
+    {
+        if (($at = strrpos($name, '@')) !== false) $name = substr($name, $at + 1);
+        if (preg_match('/(?<![A-Za-z])FC2[-_ ]?(?:PPV)?[-_ ]?(\d{5,8})(?!\d)/i', $name, $m, PREG_OFFSET_CAPTURE)) $code = 'FC2-PPV-' . $m[1][0];
+        elseif (preg_match('/(?<![A-Za-z])([A-Za-z]{2,6})[-_ ]?(\d{2,5})(?!\d)/', $name, $m, PREG_OFFSET_CAPTURE)) $code = strtoupper($m[1][0]) . '-' . str_pad(ltrim($m[2][0], '0'), 3, '0', STR_PAD_LEFT);
+        else return null;
+        $rest = substr($name, $m[0][1] + strlen($m[0][0]));
+        $part = preg_match('/^[-_ ]?(?:cd|part|pt)?[-_ ]?(\d{1,2}|[A-Ha-h])(?![A-Za-z0-9])/i', $rest, $p) ? strtoupper(ltrim($p[1], '0')) : '';
+        return [$code, $part];
+    }
+
+    private function dupsRun()
+    {
         session_write_close();
         if ($this->request->getMethod() !== 'POST') {
             $list = self::store('dupfolders') ?: self::store('folders');
@@ -929,14 +950,17 @@ class Avcode extends BaseController
                 if (isset($seen[$path])) continue;   // a folder given inside another one
                 $seen[$path] = true;
                 $n++;
-                if (! preg_match('/(?<![A-Za-z])([A-Za-z]{2,6})[-_ ]?(\d{2,5})(?!\d)/', $f->getBasename('.' . $f->getExtension()), $m)) { $nocode++; continue; }
-                $by[strtoupper($m[1]) . '-' . str_pad(ltrim($m[2], '0'), 3, '0', STR_PAD_LEFT)][] = ['show' => self::win($path), 'size' => (int) $f->getSize()];
+                $k = self::nameCode($f->getBasename('.' . $f->getExtension()));
+                if ($k === null) { $nocode++; continue; }
+                $by[$k[0]][] = ['show' => self::win($path), 'size' => (int) $f->getSize(), 'part' => $k[1]];
             }
         }
         $groups = [];
         foreach ($by as $code => $files) {
-            if (count($files) < 2) continue;
-            usort($files, static fn ($a, $b) => $b['size'] <=> $a['size']);
+            // parts 1, 2, 3 of one work are not duplicates: only the same part twice, or a whole file beside parts
+            $parts = array_column($files, 'part');
+            if (count($files) < 2 || (count(array_unique($parts)) === count($parts) && ! in_array('', $parts, true))) continue;
+            usort($files, static fn ($a, $b) => [$a['part'], $b['size']] <=> [$b['part'], $a['size']]);
             $groups[] = ['code' => $code, 'files' => $files];
         }
         usort($groups, static fn ($a, $b) => strnatcasecmp($a['code'], $b['code']));
