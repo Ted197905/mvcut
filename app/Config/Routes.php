@@ -220,6 +220,11 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('search', 'Avcode::search');
         $routes->get('proxy', 'Avcode::proxy');
         $routes->get('image', 'Avcode::image');
+        $routes->post('record', 'Avcode::record');
+        $routes->get('history', 'Avcode::history');
+        $routes->get('cover/(auto|up)/([A-Za-z0-9-]+)', 'Avcode::coverGet/$1/$2');
+        $routes->post('cover/([A-Za-z0-9-]+)', 'Avcode::coverUp/$1');
+        $routes->post('poster', 'Avcode::poster');
         $routes->get('folders', 'Avcode::folders');
         $routes->post('folders', 'Avcode::folders');
         $routes->get('files', 'Avcode::files');

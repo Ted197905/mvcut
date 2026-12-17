@@ -118,18 +118,49 @@ class Avcode extends BaseController
                     'romaji' => (string) ($a['name_romaji'] ?? ''), 'image' => trim((string) ($a['image_url'] ?? ''))], array_filter((array) ($d['actresses'] ?? []), 'is_array')))];
     }
 
-    /** GET /avcode/search?q=NNPJ-567 */
+    private const IMG_EXT = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+
+    private static function coverFile(string $code, string $kind, string $ext): string
+    {
+        return WRITEPATH . 'avcovers/' . $code . '-' . $kind . '.' . $ext;
+    }
+
+    /** what the page gets for a code: the saved search, the translations made, which covers are kept */
+    private static function recordOut(array $row): array
+    {
+        $d = json_decode((string) $row['data'], true) ?: [];
+        $v = strtotime((string) $row['updated_at']) ?: 0;
+        $cover = static fn (string $kind) => $row['cover_' . $kind] !== '' ? site_url('avcode/cover/' . $kind . '/' . $row['code']) . '?v=' . $v : '';
+        return $d + ['code' => $row['code'], 'ko' => json_decode((string) $row['ko'], true) ?: (object) [],
+                     'covers' => ['auto' => $cover('auto'), 'up' => $cover('up')], 'saved_at' => self::kst((string) $row['updated_at'])];
+    }
+
+    private static function kst(string $utc): string
+    {
+        return $utc === '' ? '' : (new \DateTimeImmutable($utc, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Asia/Seoul'))->format('m-d H:i');
+    }
+
+    /**
+     * GET /avcode/search?q=NNPJ-567[&fresh=1] - a code searched before comes back from av_codes ("saved": true) unless
+     * fresh is asked; a new search is stored there, r18.dev's cover with it.
+     */
     public function search()
     {
         $code = self::code((string) $this->request->getGet('q'));
         if (strlen($code) < 3) return $this->response->setStatusCode(400)->setJSON(['error' => '품번을 입력하세요.']);
         $e = rawurlencode($code);
         session_write_close();
+        $db = db_connect();
+        $now = gmdate('Y-m-d H:i:s');
+        $row = $db->table('av_codes')->where('code', $code)->get()->getRowArray();
+        if ($row && ! $this->request->getGet('fresh')) {
+            $db->table('av_codes')->where('id', $row['id'])->set('searches', 'searches+1', false)->update();
+            return $this->response->setJSON(self::recordOut($row) + ['saved' => true]);
+        }
         $r18 = $this->r18($code);
         // the r18.dev page is addressed by content id (dvd_id= answers 404 for the page, 200 only for /json)
         $r18Page = 'https://r18.dev/videos/vod/movies/detail/-/' . (! empty($r18['content_id']) ? 'id=' . rawurlencode((string) $r18['content_id']) : "dvd_id=$e") . '/';
-        return $this->response->setJSON([
-            'code' => $code,
+        $data = [
             'frames' => [
                 ['r18.dev', $r18Page],
                 ['Google "' . $code . '"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode('"' . $code . '"'), false],   // false: link only (Google Images needs its own scripts and origin, the proxy shows nothing)
@@ -137,7 +168,87 @@ class Avcode extends BaseController
             ],
             'missav' => $this->missav($code),
             'r18' => $r18,
-        ]);
+        ];
+        // r18.dev's cover is kept here
+        $ext = $row['cover_auto'] ?? '';
+        $url = (string) ($r18['cover'] ?? '');
+        if (preg_match('#^https://pics\.dmm\.co\.jp/[\w./-]+\.(jpe?g|png|webp)$#i', $url)) {
+            [$st, $body] = self::get($url);
+            $e2 = $st === 200 ? (self::IMG_EXT[(string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($body)] ?? '') : '';
+            if ($e2 !== '') {
+                if (! is_dir(WRITEPATH . 'avcovers')) mkdir(WRITEPATH . 'avcovers', 0775, true);
+                foreach (glob(WRITEPATH . 'avcovers/' . $code . '-auto.*') ?: [] as $old) @unlink($old);
+                if (file_put_contents(self::coverFile($code, 'auto', $e2), $body) !== false) $ext = $e2;
+            }
+        }
+        $set = ['data' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'cover_auto' => $ext, 'updated_at' => $now];
+        if ($row) $db->table('av_codes')->where('id', $row['id'])->set('searches', 'searches+1', false)->update($set);
+        else $db->table('av_codes')->insert($set + ['code' => $code, 'searches' => 1, 'created_at' => $now]);
+        return $this->response->setJSON(self::recordOut($db->table('av_codes')->where('code', $code)->get()->getRowArray()) + ['saved' => false]);
+    }
+
+    /** POST /avcode/record JSON {code, missav, avdbs} - what the extension read goes into the code's record */
+    public function record()
+    {
+        $in = $this->request->getJSON(true) ?: [];
+        $db = db_connect();
+        $row = $db->table('av_codes')->where('code', self::code((string) ($in['code'] ?? '')))->get()->getRowArray();
+        if (! $row) return $this->response->setStatusCode(404)->setJSON(['error' => '검색 기록 없음']);
+        $d = json_decode((string) $row['data'], true) ?: [];
+        foreach (['missav', 'avdbs'] as $k) if (is_array($in[$k] ?? null)) $d[$k] = $in[$k];
+        $db->table('av_codes')->where('id', $row['id'])->update(['data' => json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        return $this->response->setJSON(['ok' => true]);
+    }
+
+    /** GET /avcode/history -> the codes searched, newest first (60) */
+    public function history()
+    {
+        $rows = db_connect()->table('av_codes')->select('code, updated_at')->orderBy('updated_at', 'DESC')->limit(60)->get()->getResultArray();
+        return $this->response->setJSON(['codes' => array_map(static fn ($r) => ['code' => $r['code'], 'at' => self::kst((string) $r['updated_at'])], $rows),
+                                         'total' => db_connect()->table('av_codes')->countAll()]);
+    }
+
+    /** GET /avcode/cover/{auto|up}/{CODE} - a kept cover */
+    public function coverGet(string $kind, string $code)
+    {
+        $code = self::code($code);
+        $row = db_connect()->table('av_codes')->where('code', $code)->get()->getRowArray();
+        $ext = $row['cover_' . ($kind === 'up' ? 'up' : 'auto')] ?? '';
+        $path = $ext !== '' ? self::coverFile($code, $kind === 'up' ? 'up' : 'auto', $ext) : '';
+        if ($path === '' || ! is_file($path)) return $this->response->setStatusCode(404)->setBody('not found');
+        session_write_close();
+        return $this->response->setContentType(array_search($ext, self::IMG_EXT, true) ?: 'image/jpeg')->setHeader('Cache-Control', 'private, max-age=86400')->setBody((string) file_get_contents($path));
+    }
+
+    /** POST /avcode/cover/{CODE} multipart file - a cover uploaded by hand, kept apart from r18.dev's */
+    public function coverUp(string $code)
+    {
+        $code = self::code($code);
+        $db = db_connect();
+        $row = $db->table('av_codes')->where('code', $code)->get()->getRowArray();
+        $f = $this->request->getFile('file');
+        if (! $row || ! $f || ! $f->isValid()) return $this->response->setStatusCode(400)->setJSON(['error' => '검색한 품번과 파일이 필요합니다.']);
+        $ext = self::IMG_EXT[$f->getMimeType()] ?? '';
+        if ($ext === '' || $f->getSize() > 30 * 1024 * 1024) return $this->response->setStatusCode(400)->setJSON(['error' => 'JPG, PNG, WEBP (30MB 이하)만 됩니다.']);
+        foreach (glob(WRITEPATH . 'avcovers/' . $code . '-up.*') ?: [] as $old) @unlink($old);
+        $f->move(WRITEPATH . 'avcovers', $code . '-up.' . $ext, true);
+        $db->table('av_codes')->where('id', $row['id'])->update(['cover_up' => $ext, 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        return $this->response->setJSON(['covers' => self::recordOut($db->table('av_codes')->where('id', $row['id'])->get()->getRowArray())['covers']]);
+    }
+
+    /**
+     * POST /avcode/poster multipart {path, file} - the cover as cut in the editor goes beside the video as
+     * <video name>-poster.jpg (the name Plex reads when a folder holds several videos). Only in a registered folder.
+     */
+    public function poster()
+    {
+        $file = self::drive((string) $this->request->getPost('path'));
+        $inside = $file !== null && array_filter(self::store('folders'), static fn ($d) => str_starts_with($file, rtrim($d, '/') . '/'));
+        $f = $this->request->getFile('file');
+        if (! $inside || ! is_file($file) || ! $f || ! $f->isValid() || $f->getMimeType() !== 'image/jpeg') return $this->response->setStatusCode(400)->setJSON(['error' => '등록 폴더 안의 영상과 JPEG 이미지가 필요합니다.']);
+        $dst = preg_replace('/\.[^.\/]+$/', '', $file) . '-poster.jpg';
+        if (! @copy($f->getTempName(), $dst)) return $this->response->setStatusCode(500)->setJSON(['error' => '포스터를 쓸 수 없습니다: ' . self::win($dst)]);
+        return $this->response->setJSON(['ok' => true, 'poster' => self::win($dst)]);
     }
 
     /** GET /avcode/proxy?url= - fetched here so X-Frame-Options / CSP of the site do not reach the iframe */
@@ -306,7 +417,15 @@ class Avcode extends BaseController
             'sec' => round(microtime(true) - $t0, 1), 'rounds' => $rounds, 'skipped' => $skipped, 'fail' => $fail,
         ], JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND | LOCK_EX);
         if (! $out) return $this->response->setStatusCode(502)->setJSON(['error' => ($tg ? 'TranslateGemma: ' : 'Gemma4: ') . ($fail ?: '빈 응답')]);
-        return $this->response->setJSON(['ko' => implode("\n", $out), 'skipped' => $skipped]);
+        $res = ['ko' => implode("\n", $out), 'skipped' => $skipped];
+        $db = db_connect();   // into the code's record, shown again with it
+        $row = $db->table('av_codes')->where('code', self::code((string) ($in['code'] ?? '')))->get()->getRowArray();
+        if ($row) {
+            $all = json_decode((string) $row['ko'], true) ?: [];
+            $all[$tg ? 'tg' : 'gemma'] = $res;
+            $db->table('av_codes')->where('id', $row['id'])->update(['ko' => json_encode($all, JSON_UNESCAPED_UNICODE), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        }
+        return $this->response->setJSON($res);
     }
     // ---- NFO: the actors of a video, kept in <video name>.nfo beside it (Kodi form; Plex 1.43.1+ reads it). The videos are
     // looked up by product code in the folders registered here (they lie in several places); the actors come from the
@@ -314,6 +433,7 @@ class Avcode extends BaseController
 
     private const VIDEO = ['mp4', 'mkv', 'avi', 'wmv', 'mov', 'm4v', 'ts', 'mpg', 'iso', 'webm'];
     private const ACTOR_IMG = 'https://pics.dmm.co.jp/mono/actjpgs/';
+    private const NFO_FIELDS = ['title', 'sorttitle', 'originaltitle', 'edition', 'premiered', 'plot', 'director'];
     private const INDEX_AGE = 1800;   // the list of videos is read again when older than this (or on "다시 읽기")
 
     /** "T:\dir\x" or "/mnt/t/dir/x" -> the real path, only inside a Windows drive of this PC (/mnt/<letter>/) */
@@ -353,6 +473,17 @@ class Avcode extends BaseController
             $actors[] = $a;
         }
         return [$doc, $actors];
+    }
+
+    /** what an NFO says besides its actors: [[element, text], ...] */
+    private static function nfoInfo(string $nfo): array
+    {
+        [$doc, ] = self::nfoRead($nfo);
+        $info = [];
+        if ($doc && is_file($nfo)) foreach ($doc->documentElement->childNodes as $n) {
+            if ($n->nodeType === XML_ELEMENT_NODE && $n->nodeName !== 'actor' && trim($n->textContent) !== '' && count($info) < 40) $info[] = [$n->nodeName, mb_substr(trim(preg_replace('/\s+/u', ' ', $n->textContent)), 0, 400)];
+        }
+        return $info;
     }
 
     private static function store(string $name, ?array $set = null): array
@@ -420,10 +551,7 @@ class Avcode extends BaseController
             if (! preg_match($re, basename($path))) continue;
             $nfo = self::nfoPath($path);
             [$doc, $actors] = self::nfoRead($nfo);
-            $info = [];   // what else the NFO says, to show (only the actors are written here)
-            if ($doc && is_file($nfo)) foreach ($doc->documentElement->childNodes as $n) {
-                if ($n->nodeType === XML_ELEMENT_NODE && $n->nodeName !== 'actor' && trim($n->textContent) !== '' && count($info) < 40) $info[] = [$n->nodeName, mb_substr(trim(preg_replace('/\s+/u', ' ', $n->textContent)), 0, 400)];
-            }
+            $info = self::nfoInfo($nfo);
             $out[] = ['file' => $path, 'show' => self::win($path), 'nfo' => is_file($nfo), 'nfo_show' => self::win($nfo), 'bad' => $doc === null, 'gone' => ! is_file($path), 'actors' => $actors, 'info' => $info];
             if (count($out) >= 30) break;
         }
@@ -591,6 +719,7 @@ class Avcode extends BaseController
         $nfo = self::nfoPath($file);
         [$doc, ] = self::nfoRead($nfo);
         if ($doc === null) return $this->response->setStatusCode(409)->setJSON(['error' => '기존 NFO를 읽을 수 없어(XML 아님) 그대로 두었습니다.']);
+        $withActors = is_array($in['actors'] ?? null);   // absent: the actors in the file stay
         $actors = [];
         foreach ((array) ($in['actors'] ?? []) as $a) {
             $name = mb_substr(trim((string) ($a['name'] ?? '')), 0, 100);
@@ -599,6 +728,16 @@ class Avcode extends BaseController
             $actors[] = ['name' => $name, 'thumb' => preg_match('#^https?://[^\s<>"]{4,400}$#', $thumb) ? $thumb : ''];
         }
         $root = $doc->documentElement;
+        // the fields ticked on the page: each replaces the element of that name (Plex's NFO page lists title, originaltitle,
+        // premiered, plot, director; sorttitle and edition are Kodi's names, whether Plex reads them is not known)
+        foreach (self::NFO_FIELDS as $k) {
+            $v = trim((string) (($in['fields'] ?? [])[$k] ?? ''));
+            if ($v === '') continue;
+            foreach (iterator_to_array($root->childNodes) as $n) if ($n->nodeName === $k) $root->removeChild($n);
+            $el = $doc->createElement($k);
+            $el->appendChild($doc->createTextNode(mb_substr($v, 0, 5000)));
+            $root->insertBefore($el, $root->getElementsByTagName('actor')->item(0));
+        }
         // Plex showed the actors of an NFO that had a <title> and ignored one that had only <actor> (2026-12-16, MIDA-895 against
         // NSODN-025): a file without a title gets the product code (the video's name when it has none) as its title. A title
         // typed in Plex itself stays as it is there.
@@ -610,7 +749,7 @@ class Avcode extends BaseController
             $root->insertBefore($t, $root->firstChild);
         }
         $doc->xmlStandalone = true;
-        foreach (iterator_to_array($root->childNodes) as $n) if ($n->nodeName === 'actor') $root->removeChild($n);
+        if ($withActors) foreach (iterator_to_array($root->childNodes) as $n) if ($n->nodeName === 'actor') $root->removeChild($n);
         foreach ($actors as $i => $a) {
             $el = $root->appendChild($doc->createElement('actor'));
             $el->appendChild($doc->createElement('name'))->appendChild($doc->createTextNode($a['name']));
@@ -619,7 +758,7 @@ class Avcode extends BaseController
         }
         $doc->encoding = 'UTF-8';
         if (@file_put_contents($nfo, $doc->saveXML()) === false) return $this->response->setStatusCode(500)->setJSON(['error' => 'NFO를 쓸 수 없습니다: ' . self::win($nfo)]);
-        return $this->response->setJSON(['ok' => true, 'nfo' => self::win($nfo), 'actors' => $actors]);
+        return $this->response->setJSON(['ok' => true, 'nfo' => self::win($nfo), 'actors' => self::nfoRead($nfo)[1], 'info' => self::nfoInfo($nfo)]);
     }
 
     /** GET /actorimg/<actor id>.jpg - the actor's photo, whatever its real type; no login (Plex fetches it) */

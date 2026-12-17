@@ -11,6 +11,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-box pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; line-height: 1.6; max-height: 360px; overflow: auto; }
 .avc-tr1 { padding: 2px 10px; font-size: 12px; margin-left: 8px; }
 .avc-pick { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.avc-rowwrap { display: flex; align-items: flex-start; gap: 4px; }
+.avc-rowwrap > label { flex: 0 0 150px; display: flex; gap: 6px; align-items: center; padding: 9px 0 0 8px; font-size: 11px; color: var(--label2); cursor: pointer; }
+.avc-rowwrap > .avc-row { flex: 1; min-width: 0; }
+#avcHist a { cursor: pointer; }
 .avc-frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
 .avc-frames .avc-box { padding: 8px; }
 .avc-frames h3 { display: flex; gap: 8px; align-items: baseline; }
@@ -74,19 +78,21 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <button class="btn secondary" type="button" id="avcGoTr">검색 (자동번역)</button>
     <button class="btn secondary" type="button" id="avcTr" disabled>모두 번역</button>
     <span class="avc-st" id="avcSt"></span>
+    <button class="btn secondary" type="button" id="avcFresh" hidden>새로 검색</button>
   </form>
+  <div class="avc-refs" id="avcHist" style="margin:-4px 2px 12px"></div>
   <div class="avc-info">
     <div class="avc-box"><h3>원문 (missav / r18.dev)</h3><pre id="avcJa">-</pre></div>
     <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="gemma" checked> 번역 (Gemma4) - 복사에 사용</label> <button class="btn secondary avc-tr1" type="button" data-tr="gemma" disabled>번역</button></h3><pre id="avcKo">-</pre></div>
     <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="tg"> 번역 (TranslateGemma 12B) - 복사에 사용</label> <button class="btn secondary avc-tr1" type="button" data-tr="tg" disabled>번역</button></h3><pre id="avcKoTg">-</pre></div>
   </div>
   <div class="avc-box avc-copy" id="avcCopy" hidden>
-    <h3>복사 (누르면 그 항목만 복사)</h3>
+    <h3>복사 (누르면 그 항목만 복사) · 체크한 항목은 NFO에 넣음 <button class="btn secondary avc-tr1" type="button" id="nfoAll">NFO 항목 전부 체크 / 해제</button></h3>
     <div id="avcRows"></div>
     <div class="avc-refs" id="avcLinks" style="margin:10px 10px 2px"></div>
   </div>
   <div class="avc-box avc-copy" id="nfoBox" hidden>
-    <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우만 넣습니다 (다른 항목은 그대로) <span class="avc-st" id="nfoSt"></span></h3>
+    <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우와, 위에서 체크한 항목을 넣습니다 (나머지는 그대로) <span class="avc-st" id="nfoSt"></span></h3>
     <div class="nfo-actors" id="nfoMatched" style="margin:0 0 6px"></div>
     <div id="nfoFiles"></div>
   </div>
@@ -94,10 +100,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <h3>표지 (r18.dev 또는 올린 이미지) <span class="avc-st" id="avcCropSt"></span></h3>
     <div class="avc-bar">
       <label class="btn secondary">이미지 올리기<input type="file" id="avcUp" accept="image/*" hidden></label>
+      <button class="btn secondary" type="button" data-src="auto" hidden>자동 수집 표지</button>
+      <button class="btn secondary" type="button" data-src="up" hidden>올린 표지</button>
       <button class="btn secondary" type="button" data-crop="all">전체</button>
       <button class="btn secondary" type="button" data-crop="front">앞표지</button>
       <button class="btn secondary" type="button" data-crop="back">뒷표지</button>
       <button class="btn" type="button" id="avcSave">잘라서 다운로드</button>
+      <label class="avc-pick avc-st"><input type="checkbox" id="avcPoster"> NFO 저장할 때 자른 표지를 영상 옆에 "영상파일명-poster.jpg"로 저장</label>
     </div>
     <div class="avc-cropwrap"><div class="avc-crop" id="avcCrop"><img id="avcImg" alt="" draggable="false"><div class="avc-sel" id="avcSel"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div></div>
   </div>
@@ -144,13 +153,26 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
                 ['actresses_kana', 'actresses.name_kana'], ['directors_kanji', 'directors.name_kanji']];
   let rows = {};
   const line = (text, key) => { const l = text.split('\n').find(l => l.startsWith(key + ':')); return l ? l.slice(key.length + 1).trim() : ''; };
+  // Which copy rows may go into the NFO, and as what (Plex's field name shown; the NFO element in NFOF below).
+  const NFOROW = { title_ko: '제목, 제목 정렬', title_ja: '원제', code: 'Edition', release_date: '원래 이용 가능', plot_ko: '요약', directors_kanji: '감독' };
+  const NFOF = { title_ko: ['title', 'sorttitle'], title_ja: ['originaltitle'], code: ['edition'], release_date: ['premiered'], plot_ko: ['plot'], directors_kanji: ['director'] };
+  let nfoOn = {};   // row key -> ticked; nothing ticked after a search
   function copyRows() {
     $('avcCopy').hidden = false;
     const cast = rows.cast || [];   // one row for each name on the avdbs page
     cast.forEach((n, i) => { rows['cast' + i] = n; });
     $('avcRows').innerHTML = ROWS.concat(cast.map((n, i) => ['cast' + i, '출연 (avdbs)' + (cast.length > 1 ? ' ' + (i + 1) : '')])).map(([k, label]) =>
-      `<button type="button" class="avc-row" data-k="${k}"${rows[k] ? '' : ' disabled'}><b>${esc(label)}</b><span>${esc(rows[k] || '-')}</span></button>`).join('');
+      `<div class="avc-rowwrap"><label>${NFOROW[k] ? `<input type="checkbox" data-nfo="${k}"${nfoOn[k] ? ' checked' : ''}> NFO: ${NFOROW[k]}` : ''}</label>` +
+      `<button type="button" class="avc-row" data-k="${k}"${rows[k] ? '' : ' disabled'}><b>${esc(label)}</b><span>${esc(rows[k] || '-')}</span></button></div>`).join('');
   }
+  $('avcRows').addEventListener('change', ev => { if (ev.target.dataset.nfo) nfoOn[ev.target.dataset.nfo] = ev.target.checked; });
+  $('nfoAll').addEventListener('click', () => {
+    const all = Object.keys(NFOROW).every(k => nfoOn[k]);
+    Object.keys(NFOROW).forEach(k => { nfoOn[k] = !all; });
+    copyRows();
+  });
+  // the ticked rows as NFO elements (a row without a value is left out)
+  const nfoFields = () => { const f = {}; for (const k in NFOF) if (nfoOn[k] && rows[k]) NFOF[k].forEach(el => { f[el] = rows[k]; }); return f; };
   $('avcRows').addEventListener('click', async ev => {
     const b = ev.target.closest('.avc-row');
     if (!b || !rows[b.dataset.k]) return;
@@ -215,6 +237,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   document.querySelectorAll('[name=avcUse]').forEach(r => r.addEventListener('change', useKo));
   // Translation waits until it is asked for: one model by its own "번역", both by "모두 번역" or "검색 (자동번역)".
   // One after the other: each model pushes the other out of memory.
+  const showKo = (m, j) => { $(KO[m]).textContent = j.ko + ((j.skipped || []).length ? '\n\n[번역 안 된 줄 ' + j.skipped.length + '개: 원문 그대로 둠]' : ''); };
   async function translate(models) {
     const text = $('avcJa').textContent.trim();
     if (!text || text === '-') return;
@@ -228,7 +251,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
         const r = await fetch('<?= site_url('avcode/translate') ?>', { method: 'POST', headers: hdr(), body: JSON.stringify({ text, code: rows.code || '', model }) });
         const j = await r.json();
         if (my !== seq) return;
-        $(KO[model]).textContent = j.ko ? j.ko + ((j.skipped || []).length ? '\n\n[번역 안 된 줄 ' + j.skipped.length + '개: 원문 그대로 둠]' : '') : ('번역 실패: ' + (j.error || r.status));
+        if (j.ko) showKo(model, j); else $(KO[model]).textContent = '번역 실패: ' + (j.error || r.status);
         if (j.ko) { kos[model] = j; useKo(); }
       } catch (e) { if (my === seq) $(KO[model]).textContent = '번역 실패: ' + e.message; }
     }
@@ -244,23 +267,30 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 
   $('avcForm').addEventListener('submit', async ev => {
     ev.preventDefault();
-    const auto = autoTr; autoTr = false;
+    const auto = autoTr, fresh = freshGo; autoTr = false; freshGo = false;
     const q = tidy($('avcQ').value).replace(/^-+|-+$/g, '');
     $('avcQ').value = q;
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; trOn(false); kos = {}; ++seq;
     $('avcCopy').hidden = true; $('nfoBox').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
-    let d;
-    const ext = viaExt(q.toUpperCase().replace(/[^A-Z0-9-]/g, ''));   // runs beside the server's search
+    let d, x;
+    $('avcFresh').hidden = true; nfoOn = {};
     try {
-      const r = await fetch('<?= site_url('avcode/search') ?>?q=' + encodeURIComponent(q), { headers: hdr() });
+      const r = await fetch('<?= site_url('avcode/search') ?>?q=' + encodeURIComponent(q) + (fresh ? '&fresh=1' : ''), { headers: hdr() });
       d = await r.json();
       if (!r.ok) throw new Error(d.error || r.status);
     } catch (e) { $('avcSt').textContent = '실패: ' + e.message; return; }
-    $('avcSt').textContent = d.code + ' · missav / avdbs 읽는 중...';
-    const x = await ext;
-    $('avcSt').textContent = d.code + (x ? '' : ' · 크롬 확장 없음: missav / avdbs 생략');
+    if (d.saved) {   // searched before: shown from the record, the sites are not asked again
+      x = d.avdbs || (d.missav && d.missav.url) ? { missav: d.missav, avdbs: d.avdbs || null } : null;
+      $('avcSt').textContent = d.code + ' · 저장된 기록 (' + d.saved_at + ')';
+    } else {
+      $('avcSt').textContent = d.code + ' · missav / avdbs 읽는 중...';
+      x = await viaExt(d.code);
+      $('avcSt').textContent = d.code + (x ? '' : ' · 크롬 확장 없음: missav / avdbs 생략');
+      if (x) api('<?= site_url('avcode/record') ?>', { code: d.code, missav: x.missav, avdbs: x.avdbs }).catch(() => {});
+    }
+    $('avcFresh').hidden = false;
     if (x && x.missav) d.missav = x.missav;
     const av = x && x.avdbs;
     // shortcuts under the copy rows: the final pages the extension reached (avdbs: its search when no work was found)
@@ -275,15 +305,27 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       `<div class="avc-box"><h3>${esc(t)} <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></h3>` +
       (frame === false ? '' : `<iframe loading="lazy" referrerpolicy="no-referrer" src="<?= site_url('avcode/proxy') ?>?url=${encodeURIComponent(u)}"></iframe>`) + '</div>').join('');
     $('avcJa').textContent = original(d);
-    cover((d.r18 || {}).cover, d.code);
+    cover(d.covers || {}, d.code);
     const r = d.r18 || {}, m = d.missav || {};
     rows = { code: d.code, cast: (av && av.cast) || [], title_ja: (r.title_ja || m.title || '').replace(new RegExp('^\\s*' + d.code + '\\s*', 'i'), ''),   // without the code (missav's title starts with it)
               release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
     copyRows();
     nfoStart(d.code, (av && av.cast) || [], r.actresses || []);
     trOn(true);
-    if (auto) translate(['gemma', 'tg']);
+    for (const m of ['gemma', 'tg']) if (d.ko && d.ko[m] && d.ko[m].ko) { kos[m] = d.ko[m]; showKo(m, d.ko[m]); }   // translations made before
+    useKo();
+    if (auto) { const todo = ['gemma', 'tg'].filter(m => !kos[m]); if (todo.length) translate(todo); }
+    histLoad();
   });
+  let freshGo = false;   // "새로 검색": ask the sites again for the code shown
+  $('avcFresh').addEventListener('click', () => { freshGo = true; $('avcForm').requestSubmit(); });
+  async function histLoad() {
+    try {
+      const j = await api('<?= site_url('avcode/history') ?>');
+      $('avcHist').innerHTML = j.codes.length ? '<span class="avc-st">검색 기록 ' + j.total + '개:</span>' + j.codes.map(c => `<a data-code="${esc(c.code)}" title="${esc(c.at)}">${esc(c.code)}</a>`).join('') : '';
+    } catch (e) {}
+  }
+  $('avcHist').addEventListener('click', ev => { const a = ev.target.closest('[data-code]'); if (a) { $('avcQ').value = a.dataset.code; $('avcForm').requestSubmit(); } });
   $('avcTr').addEventListener('click', () => translate(['gemma', 'tg']));
   // Cover crop: sel = {x, y, w, h} as fractions of the picture, so it survives resizing of the page
   let sel = { x: 0, y: 0, w: 1, h: 1 }, code = '';
@@ -294,22 +336,47 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     s.left = sel.x * 100 + '%'; s.top = sel.y * 100 + '%'; s.width = sel.w * 100 + '%'; s.height = sel.h * 100 + '%';
     $('avcCropSt').textContent = im.naturalWidth ? Math.round(sel.w * im.naturalWidth) + ' x ' + Math.round(sel.h * im.naturalHeight) + ' px' : '';
   }
-  function cover(url, c) {
-    code = c;
-    $('avcCover').hidden = false;
+  // The covers are kept on the server: r18.dev's ("auto") and the one uploaded by hand ("up"), apart. covers = {auto, up} addresses.
+  let covers = {};
+  function coverShow(kind) {
     sel = { x: 0, y: 0, w: 1, h: 1 };
     $('avcImg').onload = draw;
-    if (url) $('avcImg').src = '<?= site_url('avcode/image') ?>?url=' + encodeURIComponent(url);
+    document.querySelectorAll('[data-src]').forEach(b => { b.hidden = !covers[b.dataset.src]; b.classList.toggle('secondary', b.dataset.src !== kind); });
+    if (covers[kind]) $('avcImg').src = covers[kind];
     else { $('avcImg').removeAttribute('src'); $('avcCropSt').textContent = '표지 없음: "이미지 올리기"로 직접 넣을 수 있습니다'; }
   }
-  // a picture of one's own (r18.dev's is small or missing): it only goes into this editor, nothing is sent
-  $('avcUp').addEventListener('change', ev => {
+  function cover(c, cd) {
+    code = cd; covers = c || {};
+    $('avcCover').hidden = false;
+    coverShow(covers.up ? 'up' : 'auto');
+  }
+  document.querySelectorAll('[data-src]').forEach(b => b.addEventListener('click', () => coverShow(b.dataset.src)));
+  // a picture of one's own (r18.dev's is small or missing): kept on the server with the code, apart from r18.dev's.
+  // Before any search there is no code to keep it under: then it only goes into this editor.
+  $('avcUp').addEventListener('change', async ev => {
     const f = ev.target.files[0];
-    if (!f) return;
-    sel = { x: 0, y: 0, w: 1, h: 1 };
-    $('avcImg').onload = draw;
-    $('avcImg').src = URL.createObjectURL(f);
     ev.target.value = '';
+    if (!f) return;
+    if (!code) { sel = { x: 0, y: 0, w: 1, h: 1 }; $('avcImg').onload = draw; $('avcImg').src = URL.createObjectURL(f); return; }
+    const fd = new FormData(), h = hdr();
+    fd.append('file', f);
+    delete h['Content-Type'];
+    $('avcCropSt').textContent = '올리는 중...';
+    try {
+      const r = await fetch('<?= site_url('avcode/cover') ?>/' + encodeURIComponent(code), { method: 'POST', headers: h, body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || r.status);
+      covers = j.covers; coverShow('up');
+    } catch (e) { $('avcCropSt').textContent = '올리기 실패: ' + e.message; }
+  });
+  // the part of the cover picked in the editor, as a JPEG
+  const coverBlob = () => new Promise(done => {
+    const im = $('avcImg');
+    if (!im.naturalWidth) return done(null);
+    const w = Math.round(sel.w * im.naturalWidth), h = Math.round(sel.h * im.naturalHeight);
+    const cv = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    cv.getContext('2d').drawImage(im, Math.round(sel.x * im.naturalWidth), Math.round(sel.y * im.naturalHeight), w, h, 0, 0, w, h);
+    cv.toBlob(done, 'image/jpeg', 0.95);
   });
   document.querySelectorAll('[data-crop]').forEach(b => b.addEventListener('click', () => {
     const [x, y, w, h] = PRESET[b.dataset.crop]; sel = { x, y, w, h }; draw();
@@ -363,7 +430,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       : '<span class="avc-st">매칭된 배우 없음 (avdbs, r18.dev에 출연 정보가 없음)</span>';
     $('nfoFiles').innerHTML = vfiles.map((f, i) => `<div class="nfo-row" data-i="${i}"><div class="nfo-head"><b>${esc(f.show)}</b>` +
       `<span class="tag${f.nfo && !f.bad ? ' on' : ''}">${f.bad ? 'NFO 읽기 실패' : f.nfo ? 'NFO 있음' : 'NFO 없음'}</span>` +
-      `<button class="btn" type="button" data-save="${i}"${f.bad || !matched.length ? ' disabled' : ''}>${f.nfo ? 'NFO 배우 수정' : 'NFO 추가'}</button><span class="st">${esc(f.note || '')}</span></div>` +
+      `<button class="btn" type="button" data-save="${i}"${f.bad ? ' disabled' : ''}>${f.nfo ? 'NFO 수정' : 'NFO 추가'}</button><span class="st">${esc(f.note || '')}</span></div>` +
       (f.nfo ? `<div class="avc-st" style="margin-top:4px">${esc(f.nfo_show || '')}</div>` +
         `<div class="nfo-info"><b>배우</b><span>${f.actors.length ? esc(f.actors.map(a => a.name + (a.thumb ? '' : ' (사진 없음)')).join(', ')) : '없음'}</span>` +
         (f.info || []).map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('') + `</div>`
@@ -389,8 +456,23 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const f = vfiles[+b.dataset.save];
     f.note = '저장 중...'; paintNfo();
     try {
-      const j = await api(U.nfo, { file: f.file, actors: matched.map(a => ({ name: a.name, thumb: a.thumb })) });
-      f.actors = j.actors; f.nfo = true; f.note = '저장됨';
+      const body = { file: f.file, fields: nfoFields() };
+      if (matched.length) body.actors = matched.map(a => ({ name: a.name, thumb: a.thumb }));   // none matched: the actors in the file stay
+      const j = await api(U.nfo, body);
+      f.actors = j.actors; f.info = j.info; f.nfo = true;
+      f.note = '저장됨' + (Object.keys(body.fields).length ? ' (항목 ' + Object.keys(body.fields).join(', ') + ')' : ' (배우만)');
+      if ($('avcPoster').checked) {   // the cover as cut, beside the video
+        const blob = await coverBlob();
+        if (!blob) f.note += ' · 포스터 없음: 표지 이미지가 없습니다';
+        else {
+          const fd = new FormData(), h = hdr();
+          fd.append('path', f.file); fd.append('file', blob, 'poster.jpg');
+          delete h['Content-Type'];
+          const r = await fetch('<?= site_url('avcode/poster') ?>', { method: 'POST', headers: h, body: fd });
+          const pj = await r.json().catch(() => ({}));
+          f.note += r.ok ? ' · 포스터 저장: ' + pj.poster.split('\\').pop() : ' · 포스터 실패: ' + (pj.error || r.status);
+        }
+      }
     } catch (e) { f.note = '저장 실패: ' + e.message; }
     paintNfo();
   });
@@ -511,7 +593,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (a && a.thumb) acPhoto(row, pic(a));
   });
   // after the page's own scripts (MV.csrf comes from app.js, which loads after this block)
-  window.addEventListener('load', () => { api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
+  window.addEventListener('load', () => { histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
 
 })();
 </script>
