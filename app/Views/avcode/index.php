@@ -602,10 +602,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('lbFound').textContent = q ? (hit.length ? hit.length + '종 있음' : '파일 없음') : '';
     $('lbList').innerHTML = hit.slice(0, 300).map(c => {
       const i = c.info;
-      return `<div class="lb-r"><span><a data-code="${esc(c.code)}">${esc(c.code)}</a>${i && i.ko ? '<span class="tag">번역</span>' : ''}</span>` +
+      return `<div class="lb-r" data-g="${esc(c.code)}"><span><a data-code="${esc(c.code)}">${esc(c.code)}</a>${i && i.ko ? '<span class="tag">번역</span>' : ''}</span>` +
         `<span class="t">${i ? esc(i.title || (i.r18 ? '' : 'r18.dev에 없음')) : '정보 없음'} <span class="a">${i ? esc((i.cast.length ? i.cast : i.jp).join(', ')) : ''}</span></span>` +
         `<button type="button" data-get="${esc(c.code)}">${i && i.more ? '다시 수집' : '수집'}</button>` +
-        `<span></span><span class="f">${c.files.map(f => esc(f.show) + ' · ' + (f.part ? '분할 ' + esc(f.part) + ' · ' : '') + size(f.size)).join('<br>')}</span></div>`;
+        `<span></span><span class="f">${c.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-find>검색</button><button type="button" data-ren>이름 변경</button><button type="button" data-del="${esc(f.show)}">삭제</button></div>`).join('')}</span></div>`;
     }).join('') + (hit.length > 300 ? `<div class="avc-st" style="padding:10px 2px">${hit.length}종 중 300종만 표시. 검색어로 좁히세요.</div>` : '');
   };
   const lbSet = j => {
@@ -654,7 +654,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   const dpPaint = () => ['in', 'ex'].forEach(k => {
     $(k === 'in' ? 'dpIn' : 'dpEx').innerHTML = dp[k].map((p, i) => `<span class="dp-it">${esc(p)}<button type="button" data-k="${k}" data-i="${i}" title="빼기">&times;</button></span>`).join('') || '<em>없음</em>';
   });
-  document.querySelector('[data-body="dups"]').addEventListener('click', ev => {
+  // the file rows (.dp-f) of 품번 관리 work the same way
+  ['dups', 'lib'].forEach(k => document.querySelector(`[data-body="${k}"]`).addEventListener('click', dpClick));
+  function dpClick(ev) {
     const x = ev.target.closest('.dp-it button'), p = ev.target.closest('[data-pick]'), d = ev.target.closest('.dp-pick-l div');
     if (x) { dp[x.dataset.k].splice(+x.dataset.i, 1); dpPaint(); }
     if (p) { dp.to = p.dataset.pick; $('dpPick').hidden = false; dpGoTo(dp.at); }
@@ -675,7 +677,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
         .catch(er => { note(row, '실패: ' + esc(er.message)); });
     };
     if (find) {
-      const row = find.parentNode, code = row.closest('.dp-g').querySelector('h4').firstChild.textContent;
+      const row = find.parentNode, code = row.closest('[data-g]').dataset.g;
       find.disabled = true; note(row, esc(code) + ' avdbs 검색 중...');
       viaExt(code, 'avdbs').then(x => {
         find.disabled = false;
@@ -712,9 +714,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       del.disabled = true;
       api('<?= site_url('avcode/dups/delete') ?>', { file: del.dataset.del })
         .then(() => { const r = del.parentNode; note(r, ''); r.classList.add('gone'); r.querySelectorAll('button').forEach(q => q.remove()); })
-        .catch(e => { del.disabled = false; delete del.dataset.sure; del.textContent = '삭제'; $('dpSt').textContent = '실패: ' + e.message; });
+        .catch(e => { del.disabled = false; delete del.dataset.sure; del.textContent = '삭제'; note(del.parentNode, '실패: ' + esc(e.message)); });
     }
-  });
+  }
   // the browser cannot hand over a real folder path, so the server lists this PC's folders to click through
   const dpGoTo = async path => {
     try {
@@ -736,7 +738,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       const j = await api('<?= site_url('avcode/dups') ?>', { folders, exclude: dp.ex });
       dp.in = j.folders; dp.ex = j.exclude; dpPaint();
       $('dpSt').textContent = `영상 ${j.videos}개 · 품번 ${j.codes}종 · 중복 품번 ${j.groups.length}개 · 품번 없는 파일 ${j.nocode}개` + (j.bad.length ? ' · 못 찾은 폴더: ' + j.bad.join(', ') : '');
-      $('dpList').innerHTML = j.groups.map(g => `<div class="dp-g"><h4>${esc(g.code)}<span>${g.files.length}개</span></h4>` +
+      $('dpList').innerHTML = j.groups.map(g => `<div class="dp-g" data-g="${esc(g.code)}"><h4>${esc(g.code)}<span>${g.files.length}개</span></h4>` +
         g.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-find>검색</button><button type="button" data-ren>이름 변경</button><button type="button" data-del="${esc(f.show)}">삭제</button></div>`).join('') + '</div>').join('')
         || '<div class="avc-st" style="padding:10px 2px">중복된 품번이 없습니다.</div>';
     } catch (e) { $('dpSt').textContent = '실패: ' + e.message; }

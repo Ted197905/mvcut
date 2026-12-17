@@ -994,6 +994,7 @@ class Avcode extends BaseController
         if (! $ok || ! is_file($f) || ! in_array(strtolower(pathinfo($f, PATHINFO_EXTENSION)), self::VIDEO, true)) return $this->response->setStatusCode(400)->setJSON(['error' => '검색 폴더 안의 영상이 아닙니다']);
         if (! @unlink($f)) return $this->response->setStatusCode(500)->setJSON(['error' => '삭제 실패 (사용 중이거나 권한 없음)']);
         log_message('notice', 'avcode dups: deleted ' . $f);
+        db_connect()->table('av_files')->where('path', $f)->delete();   // 품번 관리 keeps the same list
         return $this->response->setJSON(['ok' => true]);
     }
 
@@ -1013,6 +1014,7 @@ class Avcode extends BaseController
         // Windows names ignore case: "a.mp4" -> "A.mp4" is the same file, anything else that exists is taken
         if (file_exists($to) && strcasecmp($to, $f) !== 0) return $this->response->setStatusCode(400)->setJSON(['error' => '같은 이름의 파일이 이미 있습니다']);
         if (! @rename($f, $to)) return $this->response->setStatusCode(500)->setJSON(['error' => '이름 변경 실패 (사용 중이거나 권한 없음)']);
+        db_connect()->table('av_files')->where('path', $f)->update(['path' => $to]);
         return $this->response->setJSON(['show' => self::win($to)]);
     }
 
