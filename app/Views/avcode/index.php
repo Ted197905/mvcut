@@ -20,6 +20,15 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-tabs button.on { background: var(--blue); color: #fff; font-weight: 600; }
 [data-body][hidden] { display: none; }
 .avc-nfo textarea { width: min(720px, 100%); font: inherit; font-size: 14px; padding: 8px 12px; border: 1px solid var(--separator); border-radius: 10px; background: var(--bg-elev); color: var(--label); }
+.dp-sec { font-size: 13px; color: var(--label2); margin: 10px 0 6px; display: flex; gap: 10px; align-items: center; }
+.dp-items { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px; }
+.dp-it { display: inline-flex; gap: 8px; align-items: center; background: var(--fill, rgba(127,127,127,.14)); border-radius: 8px; padding: 5px 6px 5px 10px; font-size: 13px; }
+.dp-it button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 14px; line-height: 1; }
+.dp-items em { font-style: normal; font-size: 13px; color: var(--label2); padding: 5px 0; }
+.dp-pick { border: 1px solid var(--separator); border-radius: 10px; padding: 10px; margin-top: 10px; }
+.dp-pick-h { font-size: 13px; display: flex; gap: 10px; } .dp-pick-h span { color: var(--label2); overflow-wrap: anywhere; }
+.dp-pick-l { max-height: 260px; overflow: auto; margin-top: 8px; }
+.dp-pick-l div { padding: 5px 8px; font-size: 13px; cursor: pointer; border-radius: 6px; } .dp-pick-l div:hover { background: rgba(127,127,127,.14); }
 .dp-g { border-top: 1px solid var(--separator); padding: 10px 2px; }
 .dp-g h4 { margin: 0 0 6px; font-size: 14px; } .dp-g h4 span { font-weight: 400; color: var(--label2); font-size: 12px; margin-left: 6px; }
 .dp-f { display: grid; grid-template-columns: 1fr 90px; gap: 12px; font-size: 13px; padding: 2px 0; }
@@ -150,7 +159,18 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   <div data-body="dups" hidden>
   <div class="avc-box avc-nfo" style="margin-top:0">
     <h3>중복 검색: 아래 폴더들(하위 폴더 포함)에서 같은 품번의 영상을 찾습니다. 파일명 전체가 아니라 품번으로 비교합니다 (ABW-296, abw296, abw_296, ABW-0296은 같은 품번)</h3>
-    <textarea id="dpDirs" rows="4" placeholder="한 줄에 폴더 하나&#10;U:\JAV_Actor_PLEX&#10;V:\PLEX_AV" spellcheck="false"></textarea>
+    <div class="dp-sec">검색 폴더 <button class="btn secondary" type="button" data-pick="in">폴더 추가</button></div>
+    <div class="dp-items" id="dpIn"></div>
+    <div class="dp-sec">제외 폴더 <button class="btn secondary" type="button" data-pick="ex">제외 폴더 추가</button></div>
+    <div class="dp-items" id="dpEx"></div>
+    <div class="dp-pick" id="dpPick" hidden>
+      <div class="dp-pick-h"><b id="dpPickT"></b><span id="dpPickP"></span></div>
+      <div class="dp-pick-l" id="dpPickL"></div>
+      <div class="avc-bar" style="margin:8px 0 0">
+        <button class="btn" type="button" id="dpPickOk">이 폴더 선택</button>
+        <button class="btn secondary" type="button" id="dpPickNo">닫기</button>
+      </div>
+    </div>
     <div class="avc-bar" style="margin:8px 0 0">
       <button class="btn" type="button" id="dpGo">검색</button>
       <span class="avc-st" id="dpSt"></span>
@@ -551,13 +571,36 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 
   // ---- 중복 검색: scans only when "검색" is pressed
   const size = b => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(0) + ' MB';
+  const dp = { in: [], ex: [], to: 'in', at: '' };
+  const dpPaint = () => ['in', 'ex'].forEach(k => {
+    $(k === 'in' ? 'dpIn' : 'dpEx').innerHTML = dp[k].map((p, i) => `<span class="dp-it">${esc(p)}<button type="button" data-k="${k}" data-i="${i}" title="빼기">&times;</button></span>`).join('') || '<em>없음</em>';
+  });
+  document.querySelector('[data-body="dups"]').addEventListener('click', ev => {
+    const x = ev.target.closest('.dp-it button'), p = ev.target.closest('[data-pick]'), d = ev.target.closest('.dp-pick-l div');
+    if (x) { dp[x.dataset.k].splice(+x.dataset.i, 1); dpPaint(); }
+    if (p) { dp.to = p.dataset.pick; $('dpPick').hidden = false; dpGoTo(dp.at); }
+    if (d) dpGoTo(d.dataset.p);
+  });
+  // the browser cannot hand over a real folder path, so the server lists this PC's folders to click through
+  const dpGoTo = async path => {
+    try {
+      const j = await api('<?= site_url('avcode/dirs') ?>?path=' + encodeURIComponent(path));
+      dp.at = j.path;
+      $('dpPickT').textContent = dp.to === 'in' ? '검색 폴더 고르기' : '제외 폴더 고르기';
+      $('dpPickP').textContent = j.path || '드라이브';
+      $('dpPickOk').disabled = !j.path;
+      $('dpPickL').innerHTML = (j.up === null ? '' : `<div data-p="${esc(j.up)}">.. (위로)</div>`) + j.dirs.map(x => `<div data-p="${esc(x.path)}">${esc(x.name)}</div>`).join('') || '<div>하위 폴더 없음</div>';
+    } catch (e) { $('dpPickP').textContent = '실패: ' + e.message; }
+  };
+  $('dpPickOk').addEventListener('click', () => { if (dp.at && !dp[dp.to].includes(dp.at)) dp[dp.to].push(dp.at); dpPaint(); });
+  $('dpPickNo').addEventListener('click', () => { $('dpPick').hidden = true; });
   $('dpGo').addEventListener('click', async () => {
-    const folders = $('dpDirs').value.split('\n').map(l => l.trim()).filter(Boolean);
-    if (!folders.length) return;
+    const folders = dp.in;
+    if (!folders.length) { $('dpSt').textContent = '검색 폴더를 추가하세요'; return; }
     $('dpSt').textContent = '읽는 중... (영상이 많으면 오래 걸립니다)'; $('dpList').innerHTML = '';
     try {
-      const j = await api('<?= site_url('avcode/dups') ?>', { folders });
-      $('dpDirs').value = j.folders.join('\n');
+      const j = await api('<?= site_url('avcode/dups') ?>', { folders, exclude: dp.ex });
+      dp.in = j.folders; dp.ex = j.exclude; dpPaint();
       $('dpSt').textContent = `영상 ${j.videos}개 · 품번 ${j.codes}종 · 중복 품번 ${j.groups.length}개 · 품번 없는 파일 ${j.nocode}개` + (j.bad.length ? ' · 못 찾은 폴더: ' + j.bad.join(', ') : '');
       $('dpList').innerHTML = j.groups.map(g => `<div class="dp-g"><h4>${esc(g.code)}<span>${g.files.length}개</span></h4>` +
         g.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span></div>`).join('') + '</div>').join('')
@@ -744,7 +787,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('acSt').textContent = `avdbs 갱신 끝: ${ok} / ${ids.length}명`;
   });
   // after the page's own scripts (MV.csrf comes from app.js, which loads after this block)
-  window.addEventListener('load', () => { api('<?= site_url('avcode/dups') ?>').then(j => { $('dpDirs').value = j.folders.join('\n'); }).catch(() => {}); histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
+  window.addEventListener('load', () => { api('<?= site_url('avcode/dups') ?>').then(j => { dp.in = j.folders; dp.ex = j.exclude; dpPaint(); }).catch(() => {}); histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
 
 })();
 </script>

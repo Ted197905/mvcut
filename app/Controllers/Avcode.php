@@ -926,17 +926,24 @@ class Avcode extends BaseController
         session_write_close();
         if ($this->request->getMethod() !== 'POST') {
             $list = self::store('dupfolders') ?: self::store('folders');
-            return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $list)]);
+            return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $list), 'exclude' => array_map([self::class, 'win'], self::store('dupexclude'))]);
         }
-        $dirs = $bad = [];
-        foreach ((array) (($this->request->getJSON(true) ?: [])['folders'] ?? []) as $p) {
+        $in = $this->request->getJSON(true) ?: [];
+        $dirs = $bad = $skip = [];
+        foreach ((array) ($in['folders'] ?? []) as $p) {
             if (trim((string) $p) === '') continue;
             $d = self::drive((string) $p);
             if ($d !== null && is_dir($d)) $dirs[$d] = true; else $bad[] = trim((string) $p);
         }
+        foreach ((array) ($in['exclude'] ?? []) as $p) {
+            $d = self::drive((string) $p);
+            if ($d !== null) $skip[rtrim($d, '/') . '/'] = true;
+        }
         $dirs = array_keys($dirs);
+        $skip = array_keys($skip);
         if (! $dirs) return $this->response->setStatusCode(400)->setJSON(['error' => '폴더를 찾을 수 없습니다 (이 PC 드라이브의 경로만: 예 T:\\영상)' . ($bad ? ': ' . implode(', ', $bad) : '')]);
         self::store('dupfolders', $dirs);
+        self::store('dupexclude', array_map(static fn ($d) => rtrim($d, '/') ?: '/', $skip));
         set_time_limit(600);
         $by = [];
         $seen = [];
@@ -948,6 +955,7 @@ class Avcode extends BaseController
                 if (! $f->isFile() || ! in_array(strtolower($f->getExtension()), self::VIDEO, true)) continue;
                 $path = $f->getPathname();
                 if (isset($seen[$path])) continue;   // a folder given inside another one
+                foreach ($skip as $x) if (str_starts_with($path, $x)) continue 2;
                 $seen[$path] = true;
                 $n++;
                 $k = self::nameCode($f->getBasename('.' . $f->getExtension()));
@@ -964,7 +972,27 @@ class Avcode extends BaseController
             $groups[] = ['code' => $code, 'files' => $files];
         }
         usort($groups, static fn ($a, $b) => strnatcasecmp($a['code'], $b['code']));
-        return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $dirs), 'bad' => $bad, 'videos' => $n, 'nocode' => $nocode, 'codes' => count($by), 'groups' => $groups]);
+        return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $dirs), 'bad' => $bad, 'videos' => $n, 'nocode' => $nocode, 'codes' => count($by), 'groups' => $groups, 'exclude' => array_map([self::class, 'win'], self::store('dupexclude'))]);
+    }
+
+    /** GET /avcode/dirs?path=U:\x -> the folders inside it, for picking one by mouse; no path -> the drives */
+    public function dirs()
+    {
+        session_write_close();
+        $p = trim((string) $this->request->getGet('path'));
+        if ($p === '') {
+            $out = [];
+            foreach (glob('/mnt/[a-z]', GLOB_ONLYDIR) ?: [] as $d) $out[] = ['name' => self::win($d), 'path' => self::win($d)];
+            return $this->response->setJSON(['path' => '', 'up' => null, 'dirs' => $out]);
+        }
+        $dir = self::drive($p);
+        if ($dir === null || ! is_dir($dir)) return $this->response->setStatusCode(400)->setJSON(['error' => '폴더를 찾을 수 없습니다']);
+        $out = [];
+        foreach (@scandir($dir) ?: [] as $n) {
+            if ($n[0] === '.' || $n[0] === '$' || $n === 'System Volume Information' || ! is_dir("$dir/$n")) continue;
+            $out[] = ['name' => $n, 'path' => self::win(rtrim($dir, '/') . '/' . $n)];
+        }
+        return $this->response->setJSON(['path' => self::win($dir), 'up' => preg_match('#^/mnt/[a-z]/?$#', $dir) ? '' : self::win(dirname($dir)), 'dirs' => $out]);
     }
 
     /** GET /actorimg/<actor id>.jpg - the actor's photo, whatever its real type; no login (Plex fetches it) */
