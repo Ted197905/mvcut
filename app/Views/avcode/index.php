@@ -403,9 +403,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       (frame === false ? '' : `<iframe loading="lazy" referrerpolicy="no-referrer" src="<?= site_url('avcode/proxy') ?>?url=${encodeURIComponent(u)}"></iframe>`) + '</div>').join('');
     $('avcJa').textContent = original(d);
     cover(d.covers || {}, d.code);
-    const r = d.r18 || {}, m = d.missav || {};
+    const r = d.r18 || {}, m = d.missav || {}, mi = m.info || {}, ai = (av && av.info) || {};
     rows = { code: d.code, cast: (av && av.cast) || [], title_ja: (r.title_ja || m.title || '').replace(new RegExp('^\\s*' + d.code + '\\s*', 'i'), ''),   // without the code (missav's title starts with it)
-              release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
+              // what r18.dev lacks comes from missav's rows, then from avdbs' (there in Korean)
+              release_date: r.release_date || mi['配信開始日'] || mi['発売日'] || (ai['출시'] || '').replace(/\./g, '-'),
+              actresses_kana: r.actresses_kana || mi['女優'] || ((av && av.cast) || []).join(', '), directors_kanji: r.directors_kanji || mi['監督'] || ai['감독'] || '' };
     (d.checks || []).forEach(k => { if (NFOROW[k]) nfoOn[k] = true; });   // as they were ticked the last time
     copyRows();
     nfoStart(d.code, (av && av.cast) || [], r.actresses || [], (av && av.people) || []);

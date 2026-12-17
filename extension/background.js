@@ -203,14 +203,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const url = AV + '/menu/dvd.php?dvd_idx=' + mine[1];
       // the work's page: the names under "출연" (<a class='cast ...'>#이름</a>), as avdbs writes them in Korean
       let cast = [];
+      const info = {};   // the page's own rows: 출시, 제작사, 레이블, 시리즈, 감독, 재생시간 (1.16.2: they fill what r18.dev and missav lack)
       const people = [];   // each of them from its own page: the name in Japanese and English, the profile photo (1.15.0)
       try {
         const d = await (await fetch(url, opt)).text();
         const links = [...d.matchAll(/<a class=['"]cast[^'"]*['"][^>]*>\s*#?([^<]+)<\/a>/g)].map((m) => ({ name: m[1].trim(), idx: (m[0].match(/actor_idx=(\d+)/) || [])[1] || '' })).filter((c) => c.name);
         cast = [...new Set(links.map((c) => c.name))];
+        for (const m of d.matchAll(/<p>\s*<span>([^<:]{1,10}):<\/span>([\s\S]{0,300}?)<\/p>/g)) {
+          const v = m[2].replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().replace(/^#/, '');
+          if (v && m[1].trim() !== '출연') info[m[1].trim()] = v;
+        }
         for (const c of links.filter((c, i) => c.idx && links.findIndex((x) => x.name === c.name) === i).slice(0, 8)) people.push(await avActor(c.name, c.idx));
       } catch (e) { /* the address is still good */ }
-      return { url, search, cast, people, count: new Set(hits.map((m) => m[1])).size };
+      return { url, search, cast, info, people, count: new Set(hits.map((m) => m[1])).size };
     };
     const safe = (f) => f().catch((e) => ({ error: String((e && e.message) || e) }));
     // only: 'avdbs' (폴더 NFO asks for the cast alone, 1.14.2)
