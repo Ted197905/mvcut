@@ -1106,7 +1106,7 @@ class Avcode extends BaseController
     /**
      * 병합 / 변환. POST /avcode/merge {files: [...]} joins the files in the order given into one .mkv beside the first
      * (one file: only converted). Streams are copied; with a .wmv or .avi among them the picture is encoded to H.264
-     * (x264 medium, CRF 22, same size) and the sound still copied. ffmpeg runs on its own, one job at a time;
+     * (the GPU's NVENC, preset p5, CQ 23, same size) and the sound still copied. ffmpeg runs on its own, one job at a time;
      * the originals stay. POST {cancel: true} stops it. GET -> how far it is.
      */
     public function merge()
@@ -1140,7 +1140,7 @@ class Avcode extends BaseController
             file_put_contents($tmp . '.txt', implode('', array_map(static fn ($f) => "file '" . str_replace("'", "'\\''", $f) . "'\n", $files)));
             $part = $out . '.part';
             $cmd = 'ffmpeg -nostdin -y -f concat -safe 0 -i ' . escapeshellarg($tmp . '.txt') . ' -map 0:v:0 -map 0:a? '
-                 . ($enc ? '-c:v libx264 -preset medium -crf 22 -pix_fmt yuv420p' : '-c:v copy') . ' -c:a copy -f matroska -progress ' . escapeshellarg($tmp . '.prog')
+                 . ($enc ? '-c:v h264_nvenc -preset p5 -rc vbr -cq 23 -b:v 0 -pix_fmt yuv420p' : '-c:v copy') . ' -c:a copy -f matroska -progress ' . escapeshellarg($tmp . '.prog')
                  . ' -nostats ' . escapeshellarg($part) . ' 2> ' . escapeshellarg($tmp . '.log');
             $sh = $cmd . '; rc=$?; if [ $rc -eq 0 ]; then mv ' . escapeshellarg($part) . ' ' . escapeshellarg($out) . '; else rm -f ' . escapeshellarg($part) . '; fi; echo $rc > ' . escapeshellarg($tmp . '.rc');
             $pid = (int) shell_exec('setsid nohup sh -c ' . escapeshellarg($sh) . ' > /dev/null 2>&1 & echo $!');
