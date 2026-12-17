@@ -188,11 +188,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       `<div class="avc-rowwrap"><label>${NFOROW[k] ? `<input type="checkbox" data-nfo="${k}"${nfoOn[k] ? ' checked' : ''}> NFO: ${NFOROW[k]}` : ''}</label>` +
       `<button type="button" class="avc-row" data-k="${k}"${rows[k] ? '' : ' disabled'}><b>${esc(label)}</b><span>${esc(rows[k] || '-')}</span></button></div>`).join('');
   }
-  $('avcRows').addEventListener('change', ev => { if (ev.target.dataset.nfo) nfoOn[ev.target.dataset.nfo] = ev.target.checked; });
+  // the ticks are kept with the code's record and come back with it
+  const nfoKeep = () => { if (rows.code) api('<?= site_url('avcode/record') ?>', { code: rows.code, checks: Object.keys(NFOROW).filter(k => nfoOn[k]) }).catch(() => {}); };
+  $('avcRows').addEventListener('change', ev => { if (ev.target.dataset.nfo) { nfoOn[ev.target.dataset.nfo] = ev.target.checked; nfoKeep(); } });
   $('nfoAll').addEventListener('click', () => {
     const all = Object.keys(NFOROW).every(k => nfoOn[k]);
     Object.keys(NFOROW).forEach(k => { nfoOn[k] = !all; });
-    copyRows();
+    copyRows(); nfoKeep();
   });
   // the ticked rows as NFO elements (a row without a value is left out)
   const nfoFields = () => { const f = {}; for (const k in NFOF) if (nfoOn[k] && rows[k]) NFOF[k].forEach(el => { f[el] = rows[k]; }); return f; };
@@ -333,6 +335,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const r = d.r18 || {}, m = d.missav || {};
     rows = { code: d.code, cast: (av && av.cast) || [], title_ja: (r.title_ja || m.title || '').replace(new RegExp('^\\s*' + d.code + '\\s*', 'i'), ''),   // without the code (missav's title starts with it)
               release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
+    (d.checks || []).forEach(k => { if (NFOROW[k]) nfoOn[k] = true; });   // as they were ticked the last time
     copyRows();
     nfoStart(d.code, (av && av.cast) || [], r.actresses || [], (av && av.people) || []);
     trOn(true);

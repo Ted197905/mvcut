@@ -169,6 +169,8 @@ class Avcode extends BaseController
             'missav' => $this->missav($code),
             'r18' => $r18,
         ];
+        $old = $row ? (json_decode((string) $row['data'], true) ?: []) : [];
+        if (isset($old['checks'])) $data['checks'] = $old['checks'];   // a fresh search keeps the ticks
         // r18.dev's cover is kept here
         $ext = $row['cover_auto'] ?? '';
         $url = (string) ($r18['cover'] ?? '');
@@ -187,7 +189,7 @@ class Avcode extends BaseController
         return $this->response->setJSON(self::recordOut($db->table('av_codes')->where('code', $code)->get()->getRowArray()) + ['saved' => false]);
     }
 
-    /** POST /avcode/record JSON {code, missav, avdbs} - what the extension read goes into the code's record */
+    /** POST /avcode/record JSON {code, missav?, avdbs?, checks?} - what the extension read, and which rows are ticked for the NFO, go into the code's record */
     public function record()
     {
         $in = $this->request->getJSON(true) ?: [];
@@ -195,7 +197,7 @@ class Avcode extends BaseController
         $row = $db->table('av_codes')->where('code', self::code((string) ($in['code'] ?? '')))->get()->getRowArray();
         if (! $row) return $this->response->setStatusCode(404)->setJSON(['error' => '검색 기록 없음']);
         $d = json_decode((string) $row['data'], true) ?: [];
-        foreach (['missav', 'avdbs'] as $k) if (is_array($in[$k] ?? null)) $d[$k] = $in[$k];
+        foreach (['missav', 'avdbs', 'checks'] as $k) if (is_array($in[$k] ?? null)) $d[$k] = $in[$k];   // checks: the rows ticked for the NFO
         $db->table('av_codes')->where('id', $row['id'])->update(['data' => json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'updated_at' => gmdate('Y-m-d H:i:s')]);
         return $this->response->setJSON(['ok' => true]);
     }
@@ -433,7 +435,7 @@ class Avcode extends BaseController
 
     private const VIDEO = ['mp4', 'mkv', 'avi', 'wmv', 'mov', 'm4v', 'ts', 'mpg', 'iso', 'webm'];
     private const ACTOR_IMG = 'https://pics.dmm.co.jp/mono/actjpgs/';
-    private const NFO_FIELDS = ['title', 'sorttitle', 'originaltitle', 'edition', 'premiered', 'plot', 'director'];
+    private const NFO_FIELDS = ['title', 'sorttitle', 'originaltitle', 'premiered', 'plot', 'director'];
     private const INDEX_AGE = 1800;   // the list of videos is read again when older than this (or on "다시 읽기")
 
     /** "T:\dir\x" or "/mnt/t/dir/x" -> the real path, only inside a Windows drive of this PC (/mnt/<letter>/) */
@@ -856,7 +858,9 @@ class Avcode extends BaseController
         }
         $root = $doc->documentElement;
         // the fields ticked on the page: each replaces the element of that name (Plex's NFO page lists title, originaltitle,
-        // premiered, plot, director; sorttitle and edition are Kodi's names, whether Plex reads them is not known)
+        // premiered, plot, director; sorttitle is Kodi's name, whether Plex reads it is not known)
+        // <edition>: written here for a day (the code), Plex does not read it from an NFO and the user wants it out again
+        foreach (iterator_to_array($root->childNodes) as $n) if ($n->nodeName === 'edition') $root->removeChild($n);
         foreach (self::NFO_FIELDS as $k) {
             $v = trim((string) (($in['fields'] ?? [])[$k] ?? ''));
             if ($v === '') continue;
