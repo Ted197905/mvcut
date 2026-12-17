@@ -1083,10 +1083,15 @@ class Avcode extends BaseController
         $db = db_connect();
         $q = 'FROM av_files f LEFT JOIN av_codes c ON c.code = f.code WHERE c.id IS NULL';
         $done = [];
-        foreach ($db->query("SELECT DISTINCT f.code $q ORDER BY f.code LIMIT 3")->getResultArray() as $r) {
+        foreach ($db->query("SELECT DISTINCT f.code $q ORDER BY f.code LIMIT 1")->getResultArray() as $r) {
             $code = $r['code'];
             // r18.dev has no FC2 works: recorded as such without asking
-            $set = $this->gather($code, null, false, str_starts_with($code, 'FC2') ? ['error' => 'r18.dev에 없는 계열'] : null);
+            $r18 = str_starts_with($code, 'FC2') ? ['error' => 'r18.dev에 없는 계열'] : $this->r18($code);
+            // only "no such work" (404) is an answer to keep; 429 (too many requests) and the like are tried again later
+            if (isset($r18['error']) && ! in_array($r18['error'], ['HTTP 404', 'r18.dev에 없는 계열'], true)) {
+                return $this->response->setJSON(['done' => [], 'wait' => $r18['error'], 'left' => (int) $db->query("SELECT COUNT(DISTINCT f.code) n $q")->getRow()->n]);
+            }
+            $set = $this->gather($code, null, false, $r18);
             $now = gmdate('Y-m-d H:i:s');
             $db->table('av_codes')->ignore(true)->insert($set + ['code' => $code, 'searches' => 0, 'created_at' => $now]);
             $done[] = $code;

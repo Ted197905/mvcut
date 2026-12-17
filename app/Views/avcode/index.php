@@ -663,7 +663,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       for (;;) {
         const j = await api('<?= site_url('avcode/lib/fill') ?>', {});
         lbLeft(j.left);
-        if (!lb.filling || !j.left || !j.done.length) break;
+        if (!lb.filling || !j.left) break;
+        // r18.dev answers 429 when asked too fast: one code every 3 seconds, and 3 minutes off when it refuses
+        if (j.wait) $('lbSt').textContent = 'r18.dev가 요청을 거절함 (' + j.wait + '): 3분 뒤 다시 시도';
+        for (let t = j.wait ? 180 : 3; t > 0 && lb.filling; t--) await new Promise(r => setTimeout(r, 1000));
+        if (!lb.filling) break;
       }
     } catch (e) { $('lbSt').textContent = 'r18.dev 수집 실패: ' + e.message; }
     lb.filling = false;
