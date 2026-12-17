@@ -989,6 +989,25 @@ class Avcode extends BaseController
         return $this->response->setJSON(['ok' => true]);
     }
 
+    /** POST /avcode/dups/rename {file: "U:\\x\\a.mp4", name: "b"} - new name in the same folder, extension kept; only inside the 중복 검색 folders */
+    public function dupRename()
+    {
+        session_write_close();
+        $in = $this->request->getJSON(true) ?: [];
+        $f = self::drive((string) ($in['file'] ?? ''));
+        $ok = false;
+        if ($f !== null) foreach (self::store('dupfolders') as $d) if (str_starts_with($f, rtrim($d, '/') . '/')) $ok = true;
+        if (! $ok || ! is_file($f) || ! in_array(strtolower(pathinfo($f, PATHINFO_EXTENSION)), self::VIDEO, true)) return $this->response->setStatusCode(400)->setJSON(['error' => '검색 폴더 안의 영상이 아닙니다']);
+        $name = rtrim(trim((string) ($in['name'] ?? '')), '. ');
+        if ($name === '' || preg_match('#[\\\\/:*?"<>|\x00-\x1f]#', $name)) return $this->response->setStatusCode(400)->setJSON(['error' => '쓸 수 없는 이름입니다 (\\ / : * ? " < > | 제외)']);
+        $to = dirname($f) . '/' . $name . '.' . pathinfo($f, PATHINFO_EXTENSION);
+        if ($to === $f) return $this->response->setJSON(['show' => self::win($f)]);
+        // Windows names ignore case: "a.mp4" -> "A.mp4" is the same file, anything else that exists is taken
+        if (file_exists($to) && strcasecmp($to, $f) !== 0) return $this->response->setStatusCode(400)->setJSON(['error' => '같은 이름의 파일이 이미 있습니다']);
+        if (! @rename($f, $to)) return $this->response->setStatusCode(500)->setJSON(['error' => '이름 변경 실패 (사용 중이거나 권한 없음)']);
+        return $this->response->setJSON(['show' => self::win($to)]);
+    }
+
     /** GET /avcode/dirs?path=U:\x -> the folders inside it, for picking one by mouse; no path -> the drives */
     public function dirs()
     {

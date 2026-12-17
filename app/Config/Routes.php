@@ -229,6 +229,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('dirs', 'Avcode::dirs');
         $routes->post('dups', 'Avcode::dups');
         $routes->post('dups/delete', 'Avcode::dupDelete');
+        $routes->post('dups/rename', 'Avcode::dupRename');
         $routes->get('folders', 'Avcode::folders');
         $routes->post('folders', 'Avcode::folders');
         $routes->get('files', 'Avcode::files');
