@@ -313,6 +313,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     nfoStart(d.code, (av && av.cast) || [], r.actresses || []);
     trOn(true);
     for (const m of ['gemma', 'tg']) if (d.ko && d.ko[m] && d.ko[m].ko) { kos[m] = d.ko[m]; showKo(m, d.ko[m]); }   // translations made before
+    if (!kos[used()]) { const other = Object.keys(kos)[0]; if (other) document.querySelector('[name=avcUse][value=' + other + ']').checked = true; }   // the one there is
     useKo();
     if (auto) { const todo = ['gemma', 'tg'].filter(m => !kos[m]); if (todo.length) translate(todo); }
     histLoad();
