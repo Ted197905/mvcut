@@ -548,6 +548,8 @@ class Avcode extends BaseController
         [$head, $num] = array_pad(explode('-', $code, 2), 2, '');
         $re = '/(?<![A-Za-z])' . preg_quote($head, '/') . '[-_ ]?0*' . preg_quote(ltrim($num, '0'), '/') . '(?!\d)/i';
         $ix = self::videoIndex();
+        // nothing found in a kept list: the video may be newer than the list, so read the folders again once
+        if (time() - $ix['built'] > 60 && ! preg_grep($re, array_map('basename', $ix['files']))) $ix = self::videoIndex(true);
         $out = [];
         foreach ($ix['files'] as $path) {
             if (! preg_match($re, basename($path))) continue;
