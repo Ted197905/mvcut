@@ -145,8 +145,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const a = await (await fetch('https://www.avdbs.com/menu/actor.php?actor_idx=' + idx, { credentials: 'include' })).text();
       // the heading reads "한글 / 日本語 / English"
       const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const h = a.match(new RegExp('>\\s*' + esc + '\\s*/\\s*([^/<]+?)\\s*(?:/\\s*([^<]+?)\\s*)?<'));   // the English part is not always there
-      if (h) { p.ja = h[1].trim(); p.en = (h[2] || '').trim(); }
+      // the English part is not always there. The page's <title> reads "한글 / (a line about the actor) | AVDBS" and comes
+      // first: only a match whose second part is written in Japanese is the heading (1.16.1)
+      const h = [...a.matchAll(new RegExp('>\\s*' + esc + '\\s*/\\s*([^/<]+?)\\s*(?:/\\s*([^<]+?)\\s*)?<', 'g'))]
+        .find((m) => /[\u3040-\u30ff\u4e00-\u9fff]/.test(m[1]) && !/[\uac00-\ud7a3|]/.test(m[1]));
+      if (h) { p.ja = h[1].trim(); p.en = /^[\x20-\x7e]*$/.test(h[2] || '') ? (h[2] || '').trim() : ''; }
       const og = (a.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/) || [])[1] || '';
       if (/^https:\/\/[a-z0-9]+\.avdbs\.com\/actor\//.test(og)) {
         const r = await fetch(og);

@@ -73,6 +73,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .act-srcs:empty { display: none; }
 .act-src { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px; border: 2px solid transparent; border-radius: 10px; background: none; cursor: pointer; }
 .act-src.on { border-color: var(--blue); }
+.act-del { align-self: center; border: 0; background: none; color: var(--label2); font-size: 12px; text-decoration: underline; cursor: pointer; }
+.act-del.sure { color: #d33; font-weight: 600; }
 .act-src img { width: 56px; height: 56px; }
 .act-src .tag, .nfo-actor .tag { font-size: 11px; padding: 0 6px; border-radius: 999px; background: rgba(127,127,127,.15); color: var(--label2); }
 .act-src .tag.on, .nfo-actor .tag.on { background: rgba(52,199,89,.18); color: #1f8a3b; }
@@ -174,8 +176,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   let rows = {};
   const line = (text, key) => { const l = text.split('\n').find(l => l.startsWith(key + ':')); return l ? l.slice(key.length + 1).trim() : ''; };
   // Which copy rows may go into the NFO, and as what (Plex's field name shown; the NFO element in NFOF below).
-  const NFOROW = { title_ko: '제목, 제목 정렬', title_ja: '원제', code: 'Edition', release_date: '원래 이용 가능', plot_ko: '요약', directors_kanji: '감독' };
-  const NFOF = { title_ko: ['title', 'sorttitle'], title_ja: ['originaltitle'], code: ['edition'], release_date: ['premiered'], plot_ko: ['plot'], directors_kanji: ['director'] };
+  // The code as Edition is not among them: Plex does not read an edition from an NFO (only from the file name).
+  const NFOROW = { title_ko: '제목, 제목 정렬', title_ja: '원제', release_date: '원래 이용 가능', plot_ko: '요약', directors_kanji: '감독' };
+  const NFOF = { title_ko: ['title', 'sorttitle'], title_ja: ['originaltitle'], release_date: ['premiered'], plot_ko: ['plot'], directors_kanji: ['director'] };
   let nfoOn = {};   // row key -> ticked; nothing ticked after a search
   function copyRows() {
     $('avcCopy').hidden = false;
@@ -532,10 +535,12 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     `<label class="btn secondary"${a.id ? '' : ' style="opacity:.4;pointer-events:none"'}>사진 올리기<input type="file" accept="image/jpeg,image/png,image/webp" hidden></label>` +
     `<button class="btn secondary" type="button" data-recrop${a.thumb ? '' : ' disabled'}>사진 자르기</button>` +
     `<button class="btn secondary" type="button" data-avdbs${a.id ? '' : ' disabled'}>avdbs 갱신</button>` +
+    `<button class="btn secondary" type="button" data-dmm${a.id ? '' : ' disabled'}>DMM 조회</button>` +
     `<button class="btn" type="button" data-asave>저장</button><span class="avc-st">${esc(a._note || '')}</span>` +
     // the photos kept for this actor, the one in use marked; a click makes another one the actor's photo
     `<span class="act-srcs">` + ['manual', 'avdbs', 'dmm'].filter(k => (a.imgs || {})[k]).map(k =>
-      `<button type="button" class="act-src${a.src === k ? ' on' : ''}" data-pick="${k}" title="이 사진을 사용"><img src="${esc(a.imgs[k])}" alt="" loading="lazy"><span class="tag${k === 'manual' ? ' on' : ''}">${srcTag(a, k)}</span></button>`).join('') + `</span></div>`;
+      `<button type="button" class="act-src${a.src === k ? ' on' : ''}" data-pick="${k}" title="이 사진을 사용"><img src="${esc(a.imgs[k])}" alt="" loading="lazy"><span class="tag${k === 'manual' ? ' on' : ''}">${srcTag(a, k)}</span></button>` +
+      (k === 'manual' ? `<button type="button" class="act-del" data-unimg>수동 사진 삭제</button>` : '')).join('') + `</span></div>`;
   const acPaint = () => { $('acList').innerHTML = acts.map(acRow).join(''); };
   async function acLoad() {
     try { const j = await api(U.actors + '?q=' + encodeURIComponent($('acQ').value.trim())); acts = j.actors; acPaint(); $('acCount').textContent = j.total; $('acSt').textContent = `전체 ${j.total}명` + (j.total > acts.length ? ` · ${acts.length}명 표시` : ''); }
@@ -634,6 +639,21 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       return;
     }
     if (ev.target.closest('[data-avdbs]')) { acAvdbs(+ev.target.closest('.act-row').dataset.id); return; }
+    const dm = ev.target.closest('[data-dmm]'), un = ev.target.closest('[data-unimg]');
+    if (dm) {   // DMM's photo for this actor, asked by hand
+      const row = dm.closest('.act-row'), st = row.querySelector('.avc-st');
+      st.textContent = 'DMM 조회 중...';
+      try { const j = await api('<?= site_url('avcode/actors/dmm') ?>', { id: +row.dataset.id }); acPut(j.actor, j.found ? 'DMM 사진 받음 (' + j.found + ')' : 'DMM에서 못 찾음' + ((j.tried || []).length ? '' : ': 영문 이름이 없어 찾을 수 없음')); }
+      catch (e) { st.textContent = '실패: ' + e.message; }
+      return;
+    }
+    if (un) {   // the photo put in by hand goes: asked twice (the second press within a few seconds does it)
+      if (!un.classList.contains('sure')) { un.classList.add('sure'); un.textContent = '한 번 더 누르면 삭제'; setTimeout(() => { un.classList.remove('sure'); un.textContent = '수동 사진 삭제'; }, 4000); return; }
+      const row = un.closest('.act-row');
+      try { acPut((await api('<?= site_url('avcode/actors/unimage') ?>', { id: +row.dataset.id })).actor, '수동 사진 삭제됨'); }
+      catch (e) { row.querySelector('.avc-st').textContent = '실패: ' + e.message; }
+      return;
+    }
     const b = ev.target.closest('[data-recrop]');
     if (!b) return;
     const row = b.closest('.act-row'), a = acts.find(x => String(x.id) === row.dataset.id);

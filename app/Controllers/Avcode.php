@@ -746,6 +746,65 @@ class Avcode extends BaseController
         return $this->response->setJSON(['actor' => self::actorOut($db->table('av_actors')->where('id', $a['id'])->get()->getRowArray())]);
     }
 
+    /**
+     * POST /avcode/actors/dmm JSON {id} - DMM's photo for one actor, asked for by hand. Its file name is not in the actor's
+     * record, so: the name r18.dev gave in a search kept in av_codes (found by the Japanese name), else guesses from the
+     * English name ("Nao Satsuki" -> satsuki_nao, satuki_nao, ...; DMM answers a missing one with a redirect).
+     */
+    public function actorDmm()
+    {
+        $in = $this->request->getJSON(true) ?: [];
+        $db = db_connect();
+        $a = $db->table('av_actors')->where('id', (int) ($in['id'] ?? 0))->get()->getRowArray();
+        if (! $a) return $this->response->setStatusCode(404)->setJSON(['error' => '없는 배우']);
+        session_write_close();
+        $names = [];
+        if ($a['name_ja'] !== '') {
+            foreach ($db->table('av_codes')->like('data', $a['name_ja'])->limit(5)->get()->getResultArray() as $r) {
+                foreach ((array) ((json_decode((string) $r['data'], true) ?: [])['r18']['actresses'] ?? []) as $x) {
+                    if (($x['kanji'] ?? '') === $a['name_ja'] && trim((string) ($x['image'] ?? '')) !== '') $names[] = basename(trim((string) $x['image']));
+                }
+            }
+        }
+        $w = preg_split('/[^a-z]+/', strtolower($a['name_romaji']), -1, PREG_SPLIT_NO_EMPTY);
+        if (count($w) === 2) {
+            // the other way of writing the same sounds (shi/si, tsu/tu, chi/ti, fu/hu, ji/zi), family name first, then given name first
+            $kun = static fn (string $x) => str_replace(['sha', 'shu', 'sho', 'cha', 'chu', 'cho', 'ja', 'ju', 'jo', 'shi', 'chi', 'tsu', 'fu', 'ji'],
+                                                        ['sya', 'syu', 'syo', 'tya', 'tyu', 'tyo', 'zya', 'zyu', 'zyo', 'si', 'ti', 'tu', 'hu', 'zi'], $x);
+            foreach ([[$w[1], $w[0]], [$w[0], $w[1]]] as [$x, $y]) foreach ([[$x, $y], [$kun($x), $kun($y)], [$kun($x), $y], [$x, $kun($y)]] as [$p, $q]) $names[] = $p . '_' . $q . '.jpg';
+        }
+        $names = array_values(array_unique($names));
+        $gone = array_values(array_filter(explode(',', $a['img_gone'])));
+        foreach ($names as $n) {
+            if (! preg_match('/^[a-z0-9_-]+\.jpe?g$/i', $n)) continue;
+            $ch = curl_init(self::ACTOR_IMG . $n);   // no redirects: a missing photo answers 302
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15, CURLOPT_USERAGENT => self::UA]);
+            $body = curl_exec($ch);
+            $st = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            curl_close($ch);
+            if ($st === 200 && is_string($body) && self::photoPut($a, 'dmm', $body)) {
+                $db->table('av_actors')->where('id', $a['id'])->update(['img_dmm' => $a['img_dmm'], 'img_gone' => implode(',', array_diff($gone, ['dmm'])), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+                return $this->response->setJSON(['actor' => self::actorOut($db->table('av_actors')->where('id', $a['id'])->get()->getRowArray()), 'found' => $n]);
+            }
+        }
+        if ($a['img_dmm'] !== '' && $names) {   // looked and not there any more: the kept copy is all there is
+            $db->table('av_actors')->where('id', $a['id'])->update(['img_gone' => implode(',', array_unique(array_merge($gone, ['dmm']))), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        }
+        return $this->response->setJSON(['actor' => self::actorOut($db->table('av_actors')->where('id', $a['id'])->get()->getRowArray()), 'found' => '', 'tried' => $names]);
+    }
+
+    /** POST /avcode/actors/unimage JSON {id} - the photo put in by hand is removed; the actor's photo is avdbs' or DMM's again */
+    public function actorUnimage()
+    {
+        $in = $this->request->getJSON(true) ?: [];
+        $db = db_connect();
+        $a = $db->table('av_actors')->where('id', (int) ($in['id'] ?? 0))->get()->getRowArray();
+        if (! $a || $a['img_manual'] === '') return $this->response->setStatusCode(400)->setJSON(['error' => '수동 사진이 없습니다.']);
+        foreach (glob(WRITEPATH . 'actors/' . $a['id'] . '-manual.*') ?: [] as $old) @unlink($old);
+        $db->table('av_actors')->where('id', $a['id'])->update(['img_manual' => '', 'img_pick' => $a['img_pick'] === 'manual' ? '' : $a['img_pick'], 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        return $this->response->setJSON(['actor' => self::actorOut($db->table('av_actors')->where('id', $a['id'])->get()->getRowArray())]);
+    }
+
     /** GET /avcode/actors/img/{id}/{src} - one of the actor's kept photos, to choose from */
     public function actorSrc(int $id, string $src)
     {
