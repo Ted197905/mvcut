@@ -145,6 +145,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div class="avc-bar" style="margin-bottom:4px">
       <input id="acQ" placeholder="이름 검색" autocomplete="off">
       <button class="btn secondary" type="button" id="acNew">새 배우</button>
+      <button class="btn secondary" type="button" id="acAll">avdbs로 전체 갱신</button>
     </div>
     <div id="acList"></div>
   </div>
@@ -530,7 +531,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     ['name:이름 (NFO에 들어감)', 'name_ja:한자', 'name_kana:가나', 'name_romaji:영문'].map(x => { const [k, ph] = x.split(':'); return `<input type="text" data-k="${k}" value="${esc(a[k] || '')}" placeholder="${ph}">`; }).join('') +
     `<label class="btn secondary"${a.id ? '' : ' style="opacity:.4;pointer-events:none"'}>사진 올리기<input type="file" accept="image/jpeg,image/png,image/webp" hidden></label>` +
     `<button class="btn secondary" type="button" data-recrop${a.thumb ? '' : ' disabled'}>사진 자르기</button>` +
-    `<button class="btn" type="button" data-asave>저장</button><span class="avc-st"></span>` +
+    `<button class="btn secondary" type="button" data-avdbs${a.id ? '' : ' disabled'}>avdbs 갱신</button>` +
+    `<button class="btn" type="button" data-asave>저장</button><span class="avc-st">${esc(a._note || '')}</span>` +
     // the photos kept for this actor, the one in use marked; a click makes another one the actor's photo
     `<span class="act-srcs">` + ['manual', 'avdbs', 'dmm'].filter(k => (a.imgs || {})[k]).map(k =>
       `<button type="button" class="act-src${a.src === k ? ' on' : ''}" data-pick="${k}" title="이 사진을 사용"><img src="${esc(a.imgs[k])}" alt="" loading="lazy"><span class="tag${k === 'manual' ? ' on' : ''}">${srcTag(a, k)}</span></button>`).join('') + `</span></div>`;
@@ -543,6 +545,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   $('acQ').addEventListener('input', () => { clearTimeout(acT); acT = setTimeout(acLoad, 300); });
   $('acNew').addEventListener('click', () => { acts.unshift({ id: 0, name: '', name_ja: '', name_kana: '', name_romaji: '', thumb: '' }); acPaint(); });
   const acPut = (a, note) => {   // the changed actor into the list and into this search's matched actors
+    a._note = note;   // stays through the repaints of a run over all actors
     const k = acts.findIndex(x => x.id === a.id || x.id === 0); if (k >= 0) acts[k] = a;
     matched = matched.map(m => m.id === a.id ? { ...a, made: m.made } : m);
     acPaint(); paintNfo();
@@ -630,10 +633,52 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       catch (e) { row.querySelector('.avc-st').textContent = '실패: ' + e.message; }
       return;
     }
+    if (ev.target.closest('[data-avdbs]')) { acAvdbs(+ev.target.closest('.act-row').dataset.id); return; }
     const b = ev.target.closest('[data-recrop]');
     if (!b) return;
     const row = b.closest('.act-row'), a = acts.find(x => String(x.id) === row.dataset.id);
     if (a && a.thumb) acPhoto(row, pic(a));
+  });
+  // An actor brought up to avdbs by the name: the extension finds the actor there (exactly that name) and reads the page;
+  // the names still empty are filled and avdbs' photo is kept as this site's copy (first after one put in by hand).
+  const extActor = name => new Promise(done => {
+    if (document.documentElement.dataset.mvcutXAvactor !== '1') return done({ error: '크롬 확장(1.16.0 이상)이 필요합니다' });
+    const req = Math.random().toString(36).slice(2);
+    const got = e => {
+      const x = e.data;
+      if (e.source !== window || !x || x.source !== 'mvcut-ext' || x.type !== 'avactor-result' || x.req !== req) return;
+      window.removeEventListener('message', got); clearTimeout(t); done(x);
+    };
+    const t = setTimeout(() => { window.removeEventListener('message', got); done({ error: '확장 응답 없음 (40초)' }); }, 40000);
+    window.addEventListener('message', got);
+    window.postMessage({ source: 'mvcut', type: 'avactor', req, name }, location.origin);
+  });
+  async function acAvdbs(id) {
+    const a = acts.find(x => x.id === id) || {}, say = t => { a._note = t; const st = document.querySelector(`.act-row[data-id="${id}"] .avc-st`); if (st) st.textContent = t; };
+    if (!a.id) return false;
+    say('avdbs 읽는 중...');
+    const x = await extActor(a.name);
+    if (!x.person) { say(x.error || '실패'); return false; }
+    try {
+      const j = await api(U.match, { cast: [a.name], people: [x.person], jp: [] });
+      const n = j.actors[0];
+      acPut(n, n.imgs.avdbs ? 'avdbs 갱신됨' + ((n.gone || []).includes('avdbs') ? ' (avdbs에 사진 없음: 저장본)' : '') : 'avdbs에 사진 없음');
+      return true;
+    } catch (e) { say('실패: ' + e.message); return false; }
+  }
+  let acBusy = false;
+  $('acAll').addEventListener('click', async () => {
+    if (acBusy) { acBusy = false; return; }   // a second press stops it
+    acBusy = true; $('acAll').textContent = '갱신 중지';
+    const ids = acts.filter(a => a.id).map(a => a.id);
+    let ok = 0;
+    for (let i = 0; i < ids.length && acBusy; i++) {
+      $('acSt').textContent = `avdbs 갱신 ${i + 1} / ${ids.length}`;
+      if (await acAvdbs(ids[i])) ok++;
+      await new Promise(r => setTimeout(r, 1500));   // one actor at a time, with a pause
+    }
+    acBusy = false; $('acAll').textContent = 'avdbs로 전체 갱신';
+    $('acSt').textContent = `avdbs 갱신 끝: ${ok} / ${ids.length}명`;
   });
   // after the page's own scripts (MV.csrf comes from app.js, which loads after this block)
   window.addEventListener('load', () => { histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });

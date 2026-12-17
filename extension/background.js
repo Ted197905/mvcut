@@ -138,6 +138,45 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // 품번 검색 (MV Cut /avcode): this browser reads the two sites the server cannot (missav: blocked on the server's line;
   // avdbs: its search answers only to a browser that has been on the site). One request each per search, with the
   // browser's own cookies; a check page from either site is reported as it is, not worked around.
+  // avdbs' page of one actor: {name, idx, ja, en, img}. img: a data: address, '' when the page shows none, absent when the page could not be read
+  const avActor = async (name, idx) => {
+    const p = { name: name, idx: idx, ja: '', en: '', img: '' };   // img '': looked, none there
+    try {
+      const a = await (await fetch('https://www.avdbs.com/menu/actor.php?actor_idx=' + idx, { credentials: 'include' })).text();
+      // the heading reads "한글 / 日本語 / English"
+      const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const h = a.match(new RegExp('>\\s*' + esc + '\\s*/\\s*([^/<]+?)\\s*(?:/\\s*([^<]+?)\\s*)?<'));   // the English part is not always there
+      if (h) { p.ja = h[1].trim(); p.en = (h[2] || '').trim(); }
+      const og = (a.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/) || [])[1] || '';
+      if (/^https:\/\/[a-z0-9]+\.avdbs\.com\/actor\//.test(og)) {
+        const r = await fetch(og);
+        const type = (r.headers.get('content-type') || '').split(';')[0];
+        const b = r.ok && type.startsWith('image/') ? new Uint8Array(await r.arrayBuffer()) : null;
+        if (b && b.length < 3000000) {
+          let bin = '';
+          for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+          p.img = 'data:' + type + ';base64,' + btoa(bin);
+        }
+      }
+    } catch (e) { delete p.img; }   // the page could not be read: nothing is known about the photo
+    return p;
+  };
+  // 배우 관리 (MV Cut /avcode, 1.16.0): one actor by the Korean name - avdbs' search, the actor whose name is exactly that, then its page
+  if (msg && msg.type === 'avactor') {
+    const name = String(msg.name || '').trim();
+    (async () => {
+      const AV = 'https://www.avdbs.com', kw = encodeURIComponent(name), opt = { credentials: 'include' };
+      let j = null;
+      try { j = JSON.parse(await (await fetch(AV + '/w2017/api/iux_kwd_srch_log2.php?op=srch&kwd=' + kw, opt)).text()); } catch (e) { /* the check page, not JSON */ }
+      if (!j || !(j.cd > 0) || !j.seq) return { error: 'avdbs 검색 번호를 받지 못함 (크롬에서 avdbs.com을 한 번 연 뒤 다시)' };
+      await (await fetch(AV + '/menu/search.php?kwd=' + kw + '&seq=' + j.seq, opt)).text();
+      const h = await (await fetch(AV + '/w2017/page/search/search_actor.php?kwd=' + kw + '&seq=' + j.seq, { ...opt, headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
+      const hit = [...h.matchAll(/actor_idx=(\d+)[^>]*>\s*([^<]*?)\s*</g)].find((m) => m[2] === name);
+      if (!hit) return { error: 'avdbs에 "' + name + '" 이름의 배우 없음' };
+      return { person: await avActor(name, hit[1]) };
+    })().then(reply, (e) => reply({ error: String((e && e.message) || e) }));
+    return true;
+  }
   if (msg && msg.type === 'avcode') {
     const code = String(msg.code || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
     const missav = async () => {
@@ -166,28 +205,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const d = await (await fetch(url, opt)).text();
         const links = [...d.matchAll(/<a class=['"]cast[^'"]*['"][^>]*>\s*#?([^<]+)<\/a>/g)].map((m) => ({ name: m[1].trim(), idx: (m[0].match(/actor_idx=(\d+)/) || [])[1] || '' })).filter((c) => c.name);
         cast = [...new Set(links.map((c) => c.name))];
-        for (const c of links.filter((c, i) => c.idx && links.findIndex((x) => x.name === c.name) === i).slice(0, 8)) {
-          const p = { name: c.name, idx: c.idx, ja: '', en: '', img: '' };   // img '': looked, none there
-          try {
-            const a = await (await fetch(AV + '/menu/actor.php?actor_idx=' + c.idx, opt)).text();
-            // the heading reads "한글 / 日本語 / English"
-            const esc = c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const h = a.match(new RegExp('>\\s*' + esc + '\\s*/\\s*([^/<]+?)\\s*(?:/\\s*([^<]+?)\\s*)?<'));   // the English part is not always there
-            if (h) { p.ja = h[1].trim(); p.en = (h[2] || '').trim(); }
-            const og = (a.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/) || [])[1] || '';
-            if (/^https:\/\/[a-z0-9]+\.avdbs\.com\/actor\//.test(og)) {
-              const r = await fetch(og);
-              const type = (r.headers.get('content-type') || '').split(';')[0];
-              const b = r.ok && type.startsWith('image/') ? new Uint8Array(await r.arrayBuffer()) : null;
-              if (b && b.length < 3000000) {
-                let bin = '';
-                for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
-                p.img = 'data:' + type + ';base64,' + btoa(bin);
-              }
-            }
-          } catch (e) { delete p.img; }   // the page could not be read: nothing is known about the photo
-          people.push(p);
-        }
+        for (const c of links.filter((c, i) => c.idx && links.findIndex((x) => x.name === c.name) === i).slice(0, 8)) people.push(await avActor(c.name, c.idx));
       } catch (e) { /* the address is still good */ }
       return { url, search, cast, people, count: new Set(hits.map((m) => m[1])).size };
     };

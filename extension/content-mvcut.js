@@ -10,6 +10,7 @@ document.documentElement.dataset.mvcutXMulti = '1';   // send-to-x takes files[]
 document.documentElement.dataset.mvcutXVersion = chrome.runtime.getManifest().version;
 document.documentElement.dataset.mvcutXReload = '1';   // the page may ask the extension to reload itself from its folder (ext-reload, 1.12.0)
 document.documentElement.dataset.mvcutXAvcode = '1';   // 품번 검색: this browser reads missav and avdbs for the page (1.14.0)
+document.documentElement.dataset.mvcutXAvactor = '1';   // 배우 관리: one actor from avdbs by name (1.16.0)
 
 // After an extension reload this copy of the script is orphaned (no chrome.runtime.id, chrome.* throws
 // "Extension context invalidated"): it stays quiet, the live copy bg.js re-injects answers instead, and a page
@@ -36,6 +37,12 @@ window.addEventListener('message', (e) => {
       window.postMessage({ source: 'mvcut-ext', type: 'x-purge-progress', job: String(d.job || ''), done: true, status: 'error',
                            error: '확장이 새로고침되어 이 페이지와 연결이 끊겼습니다. 페이지를 새로고침하세요.' }, location.origin);
     }
+    return;
+  }
+  if (d && d.source === 'mvcut' && d.type === 'avactor') {   // one actor from avdbs by name (1.16.0)
+    const back = (o) => window.postMessage({ source: 'mvcut-ext', type: 'avactor-result', req: String(d.req || ''), ...o }, location.origin);
+    try { chrome.runtime.sendMessage({ type: 'avactor', name: String(d.name || '') }).then((r) => back(r || { error: '응답 없음' })).catch((e) => back({ error: String(e.message || e) })); }
+    catch (err) { back({ error: '확장이 새로고침되어 연결이 끊겼습니다. 페이지를 새로고침하세요.' }); }
     return;
   }
   if (d && d.source === 'mvcut' && d.type === 'avcode') {
