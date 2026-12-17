@@ -231,6 +231,8 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('actors', 'Avcode::actors');
         $routes->post('actors/match', 'Avcode::actorMatch');
         $routes->post('actors/save', 'Avcode::actorSave');
+        $routes->post('actors/pick', 'Avcode::actorPick');
+        $routes->get('actors/img/(:num)/(manual|avdbs|dmm)', 'Avcode::actorSrc/$1/$2');
         $routes->post('actors/image/(:num)', 'Avcode::actorImage/$1');
         $routes->post('nfo', 'Avcode::nfo');
         $routes->post('translate', 'Avcode::translate');

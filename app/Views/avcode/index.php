@@ -65,6 +65,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .sq-card h3 { margin: 0 0 10px; font-size: 13px; color: var(--label2); font-weight: 600; }
 .sq-wrap { overflow: hidden; border-radius: 8px; display: inline-block; line-height: 0; }
 .sq-wrap img { max-width: 88vw; max-height: 68vh; }
+.act-srcs { display: flex; gap: 6px; flex-basis: 100%; padding-left: 54px; }
+.act-srcs:empty { display: none; }
+.act-src { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px; border: 2px solid transparent; border-radius: 10px; background: none; cursor: pointer; }
+.act-src.on { border-color: var(--blue); }
+.act-src img { width: 56px; height: 56px; }
+.act-src .tag, .nfo-actor .tag { font-size: 11px; padding: 0 6px; border-radius: 999px; background: rgba(127,127,127,.15); color: var(--label2); }
+.act-src .tag.on, .nfo-actor .tag.on { background: rgba(52,199,89,.18); color: #1f8a3b; }
 .fd-row { display: flex; gap: 10px; align-items: center; font-size: 14px; padding: 4px 0; }
 .fd-row button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 13px; text-decoration: underline; }
 .nfo-actor button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 16px; }
@@ -288,7 +295,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       $('avcSt').textContent = d.code + ' · missav / avdbs 읽는 중...';
       x = await viaExt(d.code);
       $('avcSt').textContent = d.code + (x ? '' : ' · 크롬 확장 없음: missav / avdbs 생략');
-      if (x) api('<?= site_url('avcode/record') ?>', { code: d.code, missav: x.missav, avdbs: x.avdbs }).catch(() => {});
+      // into the record without the photos themselves (the server keeps those as the actors' files); x keeps them for the match below
+      if (x) api('<?= site_url('avcode/record') ?>', { code: d.code, missav: x.missav, avdbs: x.avdbs && { ...x.avdbs, people: (x.avdbs.people || []).map(({ img, ...p }) => p) } }).catch(() => {});
     }
     $('avcFresh').hidden = false;
     if (x && x.missav) d.missav = x.missav;
@@ -310,7 +318,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     rows = { code: d.code, cast: (av && av.cast) || [], title_ja: (r.title_ja || m.title || '').replace(new RegExp('^\\s*' + d.code + '\\s*', 'i'), ''),   // without the code (missav's title starts with it)
               release_date: r.release_date || '', actresses_kana: r.actresses_kana || '', directors_kanji: r.directors_kanji || '' };
     copyRows();
-    nfoStart(d.code, (av && av.cast) || [], r.actresses || []);
+    nfoStart(d.code, (av && av.cast) || [], r.actresses || [], (av && av.people) || []);
     trOn(true);
     for (const m of ['gemma', 'tg']) if (d.ko && d.ko[m] && d.ko[m].ko) { kos[m] = d.ko[m]; showKo(m, d.ko[m]); }   // translations made before
     if (!kos[used()]) { const other = Object.keys(kos)[0]; if (other) document.querySelector('[name=avcUse][value=' + other + ']').checked = true; }   // the one there is
@@ -424,10 +432,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     return j;
   };
   const pic = a => a.thumb ? a.thumb + '?v=' + (a.v || 0) : '';
+  // where the shown photo is from; "저장본" = the site no longer shows it, this site's copy is all there is
+  const SRCN = { manual: '수동', avdbs: 'avdbs', dmm: 'DMM' };
+  const srcTag = (a, s) => SRCN[s] + ((a.gone || []).includes(s) ? ' 저장본' : '');
   let matched = [], vfiles = [];
   function paintNfo() {
     $('nfoMatched').innerHTML = matched.length ? matched.map((a, k) => `<span class="nfo-actor"><img src="${esc(pic(a))}" alt="" loading="lazy"><b>${esc(a.name)}</b>` +
-      `<small>${esc(a.name_ja || '')}</small>${a.made ? '<span class="tag">새로 만듦</span>' : ''}<button type="button" data-drop="${k}" title="이번 NFO에서 빼기">×</button></span>`).join('')
+      `<small>${esc(a.name_ja || '')}</small>${a.src ? `<span class="tag${a.src === 'manual' ? ' on' : ''}">${srcTag(a, a.src)}</span>` : ''}${a.made ? '<span class="tag">새로 만듦</span>' : ''}<button type="button" data-drop="${k}" title="이번 NFO에서 빼기">×</button></span>`).join('')
       : '<span class="avc-st">매칭된 배우 없음 (avdbs, r18.dev에 출연 정보가 없음)</span>';
     $('nfoFiles').innerHTML = vfiles.map((f, i) => `<div class="nfo-row" data-i="${i}"><div class="nfo-head"><b>${esc(f.show)}</b>` +
       `<span class="tag${f.nfo && !f.bad ? ' on' : ''}">${f.bad ? 'NFO 읽기 실패' : f.nfo ? 'NFO 있음' : 'NFO 없음'}</span>` +
@@ -437,11 +448,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
         (f.info || []).map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('') + `</div>`
         : `<div class="avc-st" style="margin-top:4px">NFO 없음: "NFO 추가"를 누르면 ${esc((f.nfo_show || '').split('\\').pop())} 파일을 영상 옆에 만듭니다</div>`) + `</div>`).join('');
   }
-  async function nfoStart(code, cast, jp) {
+  async function nfoStart(code, cast, jp, people) {
     $('nfoBox').hidden = false; matched = []; vfiles = []; paintNfo();
     $('nfoSt').textContent = '배우 매칭, 영상 찾는 중...';
     try {
-      const [m, f] = await Promise.all([api(U.match, { cast, jp }), api(U.files + '?q=' + encodeURIComponent(code))]);
+      const [m, f] = await Promise.all([api(U.match, { cast, jp, people }), api(U.files + '?q=' + encodeURIComponent(code))]);
       if (rows.code !== code) return;   // another search came in between
       matched = m.actors || []; vfiles = f.files || [];
       paintNfo();
@@ -498,7 +509,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     ['name:이름 (NFO에 들어감)', 'name_ja:한자', 'name_kana:가나', 'name_romaji:영문'].map(x => { const [k, ph] = x.split(':'); return `<input type="text" data-k="${k}" value="${esc(a[k] || '')}" placeholder="${ph}">`; }).join('') +
     `<label class="btn secondary"${a.id ? '' : ' style="opacity:.4;pointer-events:none"'}>사진 올리기<input type="file" accept="image/jpeg,image/png,image/webp" hidden></label>` +
     `<button class="btn secondary" type="button" data-recrop${a.thumb ? '' : ' disabled'}>사진 자르기</button>` +
-    `<button class="btn" type="button" data-asave>저장</button><span class="avc-st"></span></div>`;
+    `<button class="btn" type="button" data-asave>저장</button><span class="avc-st"></span>` +
+    // the photos kept for this actor, the one in use marked; a click makes another one the actor's photo
+    `<span class="act-srcs">` + ['manual', 'avdbs', 'dmm'].filter(k => (a.imgs || {})[k]).map(k =>
+      `<button type="button" class="act-src${a.src === k ? ' on' : ''}" data-pick="${k}" title="이 사진을 사용"><img src="${esc(a.imgs[k])}" alt="" loading="lazy"><span class="tag${k === 'manual' ? ' on' : ''}">${srcTag(a, k)}</span></button>`).join('') + `</span></div>`;
   const acPaint = () => { $('acList').innerHTML = acts.map(acRow).join(''); };
   async function acLoad() {
     try { const j = await api(U.actors + '?q=' + encodeURIComponent($('acQ').value.trim())); acts = j.actors; acPaint(); $('acSt').textContent = `전체 ${j.total}명` + (j.total > acts.length ? ` · ${acts.length}명 표시` : ''); }
@@ -587,7 +601,14 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     acPhoto(ev.target.closest('.act-row'), URL.createObjectURL(ev.target.files[0]));
     ev.target.value = '';
   });
-  $('acList').addEventListener('click', ev => {
+  $('acList').addEventListener('click', async ev => {
+    const pk = ev.target.closest('[data-pick]');
+    if (pk) {   // another kept photo becomes the actor's
+      const row = pk.closest('.act-row');
+      try { acPut((await api('<?= site_url('avcode/actors/pick') ?>', { id: +row.dataset.id, src: pk.dataset.pick })).actor, '사진 바꿈: ' + SRCN[pk.dataset.pick]); }
+      catch (e) { row.querySelector('.avc-st').textContent = '실패: ' + e.message; }
+      return;
+    }
     const b = ev.target.closest('[data-recrop]');
     if (!b) return;
     const row = b.closest('.act-row'), a = acts.find(x => String(x.id) === row.dataset.id);

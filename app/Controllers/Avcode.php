@@ -558,22 +558,52 @@ class Avcode extends BaseController
         return $this->response->setJSON(['code' => $code, 'files' => $out, 'videos' => count($ix['files']), 'built' => date('m-d H:i', $ix['built']), 'folders' => count(self::store('folders'))]);
     }
 
-    private static function actorOut(array $a): array
+    private const SRC = ['manual', 'avdbs', 'dmm'];   // the order the photo is taken in when the user picked none
+
+    /** the source of the photo shown for an actor: the one picked, else the first there is; '' = no photo */
+    private static function photoSrc(array $a): string
     {
-        return ['id' => (int) $a['id'], 'name' => $a['name'], 'name_ja' => $a['name_ja'], 'name_kana' => $a['name_kana'], 'name_romaji' => $a['name_romaji'],
-                'thumb' => $a['image_ext'] !== '' ? site_url('actorimg/' . $a['id'] . '.jpg') : '', 'v' => strtotime((string) $a['updated_at']) ?: 0];
+        if ($a['img_pick'] !== '' && ($a['img_' . $a['img_pick']] ?? '') !== '') return $a['img_pick'];
+        foreach (self::SRC as $s) if ($a['img_' . $s] !== '') return $s;
+        return '';
     }
 
-    /** DMM's photo of an actress into writable/actors/<id>.jpg; false when it cannot be had */
-    private static function dmmPhoto(int $id, string $image): bool
+    private static function photoFile(array $a, string $src): string
     {
-        if ($image === '') return false;
-        $url = str_starts_with($image, 'http') ? $image : self::ACTOR_IMG . $image;
-        if (! preg_match('#^https://pics\.dmm\.co\.jp/[\w./-]+\.jpe?g$#i', $url)) return false;
-        [$st, $body] = self::get($url);
-        if ($st !== 200 || ! str_starts_with((string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($body), 'image/')) return false;
+        return WRITEPATH . 'actors/' . $a['id'] . '-' . $src . '.' . $a['img_' . $src];
+    }
+
+    private static function actorOut(array $a): array
+    {
+        $v = strtotime((string) $a['updated_at']) ?: 0;
+        $imgs = [];
+        foreach (self::SRC as $s) if ($a['img_' . $s] !== '') $imgs[$s] = site_url('avcode/actors/img/' . $a['id'] . '/' . $s) . '?v=' . $v;
+        $src = self::photoSrc($a);
+        return ['id' => (int) $a['id'], 'name' => $a['name'], 'name_ja' => $a['name_ja'], 'name_kana' => $a['name_kana'], 'name_romaji' => $a['name_romaji'],
+                'thumb' => $src !== '' ? site_url('actorimg/' . $a['id'] . '.jpg') : '', 'v' => $v,
+                'src' => $src, 'imgs' => $imgs, 'pick' => $a['img_pick'], 'gone' => array_values(array_filter(explode(',', $a['img_gone'])))];
+    }
+
+    /** a photo into the actor's file for that source; the extension by what the bytes are. false when they are no picture */
+    private static function photoPut(array &$a, string $src, string $bytes): bool
+    {
+        $ext = self::IMG_EXT[(string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes)] ?? '';
+        if ($ext === '' || strlen($bytes) > 12 * 1024 * 1024) return false;
         if (! is_dir(WRITEPATH . 'actors')) mkdir(WRITEPATH . 'actors', 0775, true);
-        return file_put_contents(WRITEPATH . 'actors/' . $id . '.jpg', $body) !== false;
+        foreach (glob(WRITEPATH . 'actors/' . $a['id'] . '-' . $src . '.*') ?: [] as $old) @unlink($old);
+        if (file_put_contents(WRITEPATH . 'actors/' . $a['id'] . '-' . $src . '.' . $ext, $bytes) === false) return false;
+        $a['img_' . $src] = $ext;
+        return true;
+    }
+
+    /** DMM's photo of an actress: the bytes, '' when it cannot be had */
+    private static function dmmPhoto(string $image): string
+    {
+        if ($image === '') return '';
+        $url = str_starts_with($image, 'http') ? $image : self::ACTOR_IMG . $image;
+        if (! preg_match('#^https://pics\.dmm\.co\.jp/[\w./-]+\.jpe?g$#i', $url)) return '';
+        [$st, $body] = self::get($url);
+        return $st === 200 ? $body : '';
     }
 
     /** a Japanese name written in Hangul ("사츠키 나오") -> rough romaji ("satsuki nao") */
@@ -604,19 +634,23 @@ class Avcode extends BaseController
     }
 
     /**
-     * POST /avcode/actors/match JSON {cast: [names from avdbs], jp: [{kanji, kana, romaji, image}] from r18.dev}
-     * -> one actor of av_actors for each name: the one already there (by its name, or by its Japanese name), or a new one.
-     * The Japanese forms and DMM's photo are taken from jp only when it is clear whose they are (as many in jp as in cast,
-     * same order). Without cast (no extension) the Japanese names are the names. Empty fields of an old actor are filled.
+     * POST /avcode/actors/match JSON {cast: [names from avdbs], people: [{name, ja, en, img?}] from avdbs' actor pages,
+     * jp: [{kanji, kana, romaji, image}] from r18.dev} -> one actor of av_actors for each name: the one already there (by
+     * its name, or by its Japanese name), or a new one. Empty name fields are filled, avdbs' forms first.
+     * Photos, each kept as this site's own copy: avdbs' when the page had one (people[].img, a data: address); DMM's only
+     * when avdbs has none. "img" present but empty means the extension looked and found none: a copy kept from before
+     * is then marked as all there is (img_gone), and the same for DMM. Without "img" (a search shown from its record)
+     * nothing about the photos changes. Without cast (no extension) the Japanese names are the names.
      */
     public function actorMatch()
     {
         $in = $this->request->getJSON(true) ?: [];
         $cast = array_values(array_filter(array_map(static fn ($n) => mb_substr(trim((string) $n), 0, 100), (array) ($in['cast'] ?? []))));
         $jp = array_values(array_filter((array) ($in['jp'] ?? []), 'is_array'));
+        $people = [];
+        foreach ((array) ($in['people'] ?? []) as $p) if (is_array($p) && isset($p['name'])) $people[trim((string) $p['name'])] = $p;
         session_write_close();
         $db = db_connect();
-        $t = $db->table('av_actors');
         $pairs = [];
         if ($cast) {
             // whose Japanese entry is whose: by the sound of the name (avdbs also lists the men, r18.dev only the actresses,
@@ -634,29 +668,41 @@ class Avcode extends BaseController
             }
         }
         else foreach ($jp as $j) if (trim((string) ($j['kanji'] ?? '')) !== '') $pairs[] = [trim((string) $j['kanji']), $j];
+        $cut = static fn ($v) => mb_substr(trim((string) $v), 0, 100);
         $out = [];
         foreach ($pairs as [$name, $j]) {
-            $ja = mb_substr(trim((string) ($j['kanji'] ?? '')), 0, 100);
-            $row = $t->where('name', $name)->get()->getRowArray();
-            if (! $row && $ja !== '') $row = $db->table('av_actors')->where('name_ja', $ja)->get()->getRowArray();
+            $p = $people[$name] ?? [];
+            $names = ['name_ja' => $cut($p['ja'] ?? '') ?: $cut($j['kanji'] ?? ''), 'name_kana' => $cut($j['kana'] ?? ''), 'name_romaji' => $cut($p['en'] ?? '') ?: $cut($j['romaji'] ?? '')];
+            $row = $db->table('av_actors')->where('name', $name)->get()->getRowArray();
+            if (! $row && $names['name_ja'] !== '') $row = $db->table('av_actors')->where('name_ja', $names['name_ja'])->get()->getRowArray();
             $made = false;
             $now = gmdate('Y-m-d H:i:s');
             if (! $row) {
-                $db->table('av_actors')->insert(['name' => $name, 'name_ja' => $ja, 'name_kana' => mb_substr(trim((string) ($j['kana'] ?? '')), 0, 100),
-                                                 'name_romaji' => mb_substr(trim((string) ($j['romaji'] ?? '')), 0, 100), 'created_at' => $now, 'updated_at' => $now]);
+                $db->table('av_actors')->insert(['name' => $name, 'created_at' => $now, 'updated_at' => $now] + $names);
                 $row = $db->table('av_actors')->where('id', $db->insertID())->get()->getRowArray();
                 $made = true;
-            } else {
-                $fill = [];
-                foreach (['name_ja' => 'kanji', 'name_kana' => 'kana', 'name_romaji' => 'romaji'] as $col => $k) {
-                    if ($row[$col] === '' && trim((string) ($j[$k] ?? '')) !== '') $fill[$col] = mb_substr(trim((string) $j[$k]), 0, 100);
-                }
-                if ($fill) { $db->table('av_actors')->where('id', $row['id'])->update($fill + ['updated_at' => $now]); $row = $fill + $row; }
             }
-            if ($row['image_ext'] === '' && self::dmmPhoto((int) $row['id'], trim((string) ($j['image'] ?? '')))) {
-                $db->table('av_actors')->where('id', $row['id'])->update(['image_ext' => 'jpg', 'updated_at' => $now]);
-                $row['image_ext'] = 'jpg';
+            $was = $row;
+            foreach ($names as $col => $v) if ($row[$col] === '' && $v !== '') $row[$col] = $v;
+            $gone = array_values(array_filter(explode(',', $row['img_gone'])));
+            $looked = array_key_exists('img', $p);   // the extension read the actor's page just now
+            $fresh = false;
+            if ($looked) {
+                $bytes = preg_match('#^data:image/[a-z]+;base64,(.+)$#s', (string) $p['img'], $m) ? (string) base64_decode($m[1], true) : '';
+                $fresh = $bytes !== '' && self::photoPut($row, 'avdbs', $bytes);
+                $gone = $fresh ? array_diff($gone, ['avdbs']) : ($row['img_avdbs'] !== '' ? array_merge($gone, ['avdbs']) : $gone);
             }
+            // DMM's: only when avdbs has none now; fetched when there is no copy yet, or again at a fresh look
+            $image = trim((string) ($j['image'] ?? ''));
+            if (! $fresh && ($row['img_avdbs'] === '' || in_array('avdbs', $gone, true)) && $image !== '' && ($row['img_dmm'] === '' || $looked)) {
+                $bytes = self::dmmPhoto($image);
+                $ok = $bytes !== '' && self::photoPut($row, 'dmm', $bytes);
+                $gone = $ok ? array_diff($gone, ['dmm']) : ($row['img_dmm'] !== '' ? array_merge($gone, ['dmm']) : $gone);
+            }
+            $row['img_gone'] = implode(',', array_unique($gone));
+            $set = array_diff_assoc(array_intersect_key($row, array_flip(['name_ja', 'name_kana', 'name_romaji', 'img_avdbs', 'img_dmm', 'img_gone'])), $was);
+            if ($set) { $row['updated_at'] = $now; $db->table('av_actors')->where('id', $row['id'])->update($set + ['updated_at' => $now]); }
+            elseif ($fresh) { $row['updated_at'] = $now; $db->table('av_actors')->where('id', $row['id'])->update(['updated_at' => $now]); }   // same type, new bytes
             $out[] = self::actorOut($row) + ['made' => $made];
         }
         return $this->response->setJSON(['actors' => $out]);
@@ -688,7 +734,28 @@ class Avcode extends BaseController
         return $a ? $this->response->setJSON(['actor' => self::actorOut($a)]) : $this->response->setStatusCode(404)->setJSON(['error' => '없는 배우']);
     }
 
-    /** POST /avcode/actors/image/{id} multipart file -> the actor's photo (jpg, png, webp); the address in the NFO files stays the same */
+    /** POST /avcode/actors/pick JSON {id, src: manual | avdbs | dmm | ''} - which kept photo is the actor's ('' = manual, avdbs, dmm in that order) */
+    public function actorPick()
+    {
+        $in = $this->request->getJSON(true) ?: [];
+        $db = db_connect();
+        $a = $db->table('av_actors')->where('id', (int) ($in['id'] ?? 0))->get()->getRowArray();
+        $src = (string) ($in['src'] ?? '');
+        if (! $a || ($src !== '' && (! in_array($src, self::SRC, true) || $a['img_' . $src] === ''))) return $this->response->setStatusCode(400)->setJSON(['error' => '그 사진이 없습니다.']);
+        $db->table('av_actors')->where('id', $a['id'])->update(['img_pick' => $src, 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        return $this->response->setJSON(['actor' => self::actorOut($db->table('av_actors')->where('id', $a['id'])->get()->getRowArray())]);
+    }
+
+    /** GET /avcode/actors/img/{id}/{src} - one of the actor's kept photos, to choose from */
+    public function actorSrc(int $id, string $src)
+    {
+        $a = db_connect()->table('av_actors')->where('id', $id)->get()->getRowArray();
+        if (! $a || ! in_array($src, self::SRC, true) || $a['img_' . $src] === '' || ! is_file(self::photoFile($a, $src))) return $this->response->setStatusCode(404)->setBody('not found');
+        session_write_close();
+        return $this->response->setContentType(array_search($a['img_' . $src], self::IMG_EXT, true) ?: 'image/jpeg')->setHeader('Cache-Control', 'private, max-age=86400')->setBody((string) file_get_contents(self::photoFile($a, $src)));
+    }
+
+    /** POST /avcode/actors/image/{id} multipart file -> the actor's own ("manual") photo (jpg, png, webp); the address in the NFO files stays the same */
     public function actorImage(int $id)
     {
         $db = db_connect();
@@ -697,9 +764,10 @@ class Avcode extends BaseController
         if (! $a || ! $f || ! $f->isValid()) return $this->response->setStatusCode(400)->setJSON(['error' => '파일이 없습니다.']);
         $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$f->getMimeType()] ?? '';
         if ($ext === '' || $f->getSize() > 10 * 1024 * 1024) return $this->response->setStatusCode(400)->setJSON(['error' => 'JPG, PNG, WEBP (10MB 이하)만 됩니다.']);
-        foreach (glob(WRITEPATH . 'actors/' . $id . '.*') ?: [] as $old) @unlink($old);
-        $f->move(WRITEPATH . 'actors', $id . '.' . $ext, true);
-        $db->table('av_actors')->where('id', $id)->update(['image_ext' => $ext, 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        foreach (glob(WRITEPATH . 'actors/' . $id . '-manual.*') ?: [] as $old) @unlink($old);
+        $f->move(WRITEPATH . 'actors', $id . '-manual.' . $ext, true);
+        // a photo put in by hand comes first again, whatever was picked before
+        $db->table('av_actors')->where('id', $id)->update(['img_manual' => $ext, 'img_pick' => '', 'updated_at' => gmdate('Y-m-d H:i:s')]);
         return $this->response->setJSON(['actor' => self::actorOut($db->table('av_actors')->where('id', $id)->get()->getRowArray())]);
     }
 
@@ -764,10 +832,9 @@ class Avcode extends BaseController
     /** GET /actorimg/<actor id>.jpg - the actor's photo, whatever its real type; no login (Plex fetches it) */
     public function actorimg(string $img)
     {
-        $id = (int) $img;
-        $hit = $id > 0 ? (glob(WRITEPATH . 'actors/' . $id . '.*') ?: []) : [];
-        if (! $hit) return $this->response->setStatusCode(404)->setBody('not found');
-        $type = ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'][pathinfo($hit[0], PATHINFO_EXTENSION)] ?? 'image/jpeg';
-        return $this->response->setContentType($type)->setHeader('Cache-Control', 'public, max-age=3600')->setBody((string) file_get_contents($hit[0]));
+        $a = db_connect()->table('av_actors')->where('id', (int) $img)->get()->getRowArray();
+        $src = $a ? self::photoSrc($a) : '';
+        if ($src === '' || ! is_file(self::photoFile($a, $src))) return $this->response->setStatusCode(404)->setBody('not found');
+        return $this->response->setContentType(array_search($a['img_' . $src], self::IMG_EXT, true) ?: 'image/jpeg')->setHeader('Cache-Control', 'public, max-age=3600')->setBody((string) file_get_contents(self::photoFile($a, $src)));
     }
 }

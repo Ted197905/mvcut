@@ -161,11 +161,35 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const url = AV + '/menu/dvd.php?dvd_idx=' + mine[1];
       // the work's page: the names under "출연" (<a class='cast ...'>#이름</a>), as avdbs writes them in Korean
       let cast = [];
+      const people = [];   // each of them from its own page: the name in Japanese and English, the profile photo (1.15.0)
       try {
         const d = await (await fetch(url, opt)).text();
-        cast = [...new Set([...d.matchAll(/<a class=['"]cast[^'"]*['"][^>]*>\s*#?([^<]+)<\/a>/g)].map((m) => m[1].trim()).filter(Boolean))];
+        const links = [...d.matchAll(/<a class=['"]cast[^'"]*['"][^>]*>\s*#?([^<]+)<\/a>/g)].map((m) => ({ name: m[1].trim(), idx: (m[0].match(/actor_idx=(\d+)/) || [])[1] || '' })).filter((c) => c.name);
+        cast = [...new Set(links.map((c) => c.name))];
+        for (const c of links.filter((c, i) => c.idx && links.findIndex((x) => x.name === c.name) === i).slice(0, 8)) {
+          const p = { name: c.name, idx: c.idx, ja: '', en: '', img: '' };   // img '': looked, none there
+          try {
+            const a = await (await fetch(AV + '/menu/actor.php?actor_idx=' + c.idx, opt)).text();
+            // the heading reads "한글 / 日本語 / English"
+            const esc = c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const h = a.match(new RegExp('>\\s*' + esc + '\\s*/\\s*([^/<]+?)\\s*/\\s*([^<]+?)\\s*<'));
+            if (h) { p.ja = h[1].trim(); p.en = h[2].trim(); }
+            const og = (a.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/) || [])[1] || '';
+            if (/^https:\/\/[a-z0-9]+\.avdbs\.com\/actor\//.test(og)) {
+              const r = await fetch(og);
+              const type = (r.headers.get('content-type') || '').split(';')[0];
+              const b = r.ok && type.startsWith('image/') ? new Uint8Array(await r.arrayBuffer()) : null;
+              if (b && b.length < 3000000) {
+                let bin = '';
+                for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+                p.img = 'data:' + type + ';base64,' + btoa(bin);
+              }
+            }
+          } catch (e) { delete p.img; }   // the page could not be read: nothing is known about the photo
+          people.push(p);
+        }
       } catch (e) { /* the address is still good */ }
-      return { url, search, cast, count: new Set(hits.map((m) => m[1])).size };
+      return { url, search, cast, people, count: new Set(hits.map((m) => m[1])).size };
     };
     const safe = (f) => f().catch((e) => ({ error: String((e && e.message) || e) }));
     // only: 'avdbs' (폴더 NFO asks for the cast alone, 1.14.2)
