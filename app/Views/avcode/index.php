@@ -20,6 +20,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-tabs button.on { background: var(--blue); color: #fff; font-weight: 600; }
 [data-body][hidden] { display: none; }
 .avc-nfo textarea { width: min(720px, 100%); font: inherit; font-size: 14px; padding: 8px 12px; border: 1px solid var(--separator); border-radius: 10px; background: var(--bg-elev); color: var(--label); }
+.lb-az { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; color: var(--label2); margin: 6px 0; }
+.lb-az button { border: 1px solid var(--separator); background: none; color: inherit; border-radius: 6px; min-width: 28px; padding: 3px 7px; cursor: pointer; font-size: 13px; }
+.lb-az button.on { background: var(--blue); border-color: var(--blue); color: #fff; } .lb-az button:disabled { opacity: .35; cursor: default; }
 .lb-r { border-top: 1px solid var(--separator); padding: 8px 2px; display: grid; grid-template-columns: 150px 1fr auto; gap: 4px 12px; font-size: 13px; align-items: baseline; }
 .lb-r a { font-weight: 600; font-size: 14px; cursor: pointer; } .lb-r .t { overflow-wrap: anywhere; } .lb-r .a { color: var(--label2); }
 .lb-r .f { grid-column: 2 / 4; color: var(--label2); overflow-wrap: anywhere; } .lb-r button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 13px; text-decoration: underline; }
@@ -177,7 +180,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       <input id="lbQ" placeholder="품번 또는 배우 이름 (ABW-296, 스즈모리)" autocomplete="off" spellcheck="false" style="flex:1">
       <span class="avc-st" id="lbFound"></span>
     </div>
+    <div class="lb-az" id="lbAz"></div>
+    <div class="lb-az" id="lbSize">표시 <button type="button" data-n="50">50</button><button type="button" data-n="100">100</button><button type="button" data-n="500">500</button><button type="button" data-n="0">전체</button></div>
+    <div class="lb-az lb-pg"></div>
     <div id="lbList"></div>
+    <div class="lb-az lb-pg"></div>
   </div>
   </div>
   <div data-body="dups" hidden>
@@ -596,18 +603,46 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   // ---- 품번 관리: the scanned videos by code; what is known about a code is the 품번 검색 record
   const lb = { codes: [], filling: false };
   const flat = v => String(v).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^([A-Z]+)0+(\d{3,})$/, '$1$2');   // "abw-0296" = "ABW296"
+  // what is shown is remembered in this browser: the words searched, the letter, how many per page, the page
+  const lbS = Object.assign({ q: '', az: '', n: 500, page: 0 }, (() => { try { return JSON.parse(localStorage.getItem('avcLib')) || {}; } catch (e) { return {}; } })());
+  $('lbQ').value = lbS.q;
   const lbPaint = () => {
-    const q = $('lbQ').value.trim(), qf = flat(q), ql = q.toLowerCase();
-    const hit = !q ? lb.codes : lb.codes.filter(c => (qf.length > 1 && flat(c.code).includes(qf)) || c.hay.includes(ql));
-    $('lbFound').textContent = q ? (hit.length ? hit.length + '종 있음' : '파일 없음') : '';
-    $('lbList').innerHTML = hit.slice(0, 300).map(c => {
+    const q = lbS.q = $('lbQ').value.trim(), qf = flat(q), ql = q.toLowerCase();
+    const found = !q ? lb.codes : lb.codes.filter(c => (qf.length > 1 && flat(c.code).includes(qf)) || c.hay.includes(ql));
+    const first = c => /^[A-Z]/.test(c.code) ? c.code[0] : '#';
+    const has = new Set(found.map(first));
+    if (lbS.az && !has.has(lbS.az)) lbS.az = '';
+    const hit = lbS.az ? found.filter(c => first(c) === lbS.az) : found;
+    const pages = lbS.n ? Math.max(1, Math.ceil(hit.length / lbS.n)) : 1;
+    lbS.page = Math.min(Math.max(0, lbS.page), pages - 1);
+    try { localStorage.setItem('avcLib', JSON.stringify(lbS)); } catch (e) {}
+    $('lbFound').textContent = q ? (found.length ? found.length + '종 있음' : '파일 없음') : '';
+    $('lbAz').innerHTML = `<button type="button" data-az="" class="${lbS.az ? '' : 'on'}">전체</button>` +
+      [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ#'].filter(l => has.has(l)).map(l => `<button type="button" data-az="${l}" class="${lbS.az === l ? 'on' : ''}">${l}</button>`).join('');
+    $('lbSize').querySelectorAll('button').forEach(x => x.classList.toggle('on', +x.dataset.n === lbS.n));
+    // the page numbers near the current one, with the first and the last
+    const nums = [...new Set([0, pages - 1, ...[-3, -2, -1, 0, 1, 2, 3].map(d => lbS.page + d)])].filter(i => i >= 0 && i < pages).sort((x, y) => x - y);
+    const pg = pages < 2 ? '' : `<button type="button" data-pg="${lbS.page - 1}" ${lbS.page ? '' : 'disabled'}>이전</button>` +
+      nums.map((i, k) => (k && i - nums[k - 1] > 1 ? '<span>...</span>' : '') + `<button type="button" data-pg="${i}" class="${i === lbS.page ? 'on' : ''}">${i + 1}</button>`).join('') +
+      `<button type="button" data-pg="${lbS.page + 1}" ${lbS.page < pages - 1 ? '' : 'disabled'}>다음</button><span>${hit.length}종</span>`;
+    document.querySelectorAll('.lb-pg').forEach(x => { x.innerHTML = pg; });
+    $('lbList').innerHTML = (lbS.n ? hit.slice(lbS.page * lbS.n, (lbS.page + 1) * lbS.n) : hit).map(c => {
       const i = c.info;
       return `<div class="lb-r" data-g="${esc(c.code)}"><span><a data-code="${esc(c.code)}">${esc(c.code)}</a>${i && i.ko ? '<span class="tag">번역</span>' : ''}</span>` +
         `<span class="t">${i ? esc(i.title || (i.r18 ? '' : 'r18.dev에 없음')) : '정보 없음'} <span class="a">${i ? esc((i.cast.length ? i.cast : i.jp).join(', ')) : ''}</span></span>` +
         `<button type="button" data-get="${esc(c.code)}">${i && i.more ? '다시 수집' : '수집'}</button>` +
         `<span></span><span class="f">${c.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-find>검색</button><button type="button" data-ren>이름 변경</button><button type="button" data-del="${esc(f.show)}">삭제</button></div>`).join('')}</span></div>`;
-    }).join('') + (hit.length > 300 ? `<div class="avc-st" style="padding:10px 2px">${hit.length}종 중 300종만 표시. 검색어로 좁히세요.</div>` : '');
+    }).join('');
   };
+  document.querySelector('[data-body="lib"]').addEventListener('click', ev => {
+    const az = ev.target.closest('[data-az]'), n = ev.target.closest('[data-n]'), pg = ev.target.closest('[data-pg]');
+    if (!az && !n && !pg) return;
+    if (az) { lbS.az = az.dataset.az; lbS.page = 0; }
+    if (n) { lbS.n = +n.dataset.n; lbS.page = 0; }
+    if (pg) lbS.page = +pg.dataset.pg;
+    lbPaint();
+    if (pg && pg.closest('.lb-pg') !== document.querySelector('.lb-pg')) $('lbAz').scrollIntoView();   // the pager under the list: back to the top of it
+  });
   const lbSet = j => {
     lb.codes = j.codes;
     lb.codes.forEach(c => { const i = c.info; c.hay = (c.files.map(f => f.show).join(' ') + ' ' + (i ? i.title + ' ' + i.cast.join(' ') + ' ' + i.jp.join(' ') + ' ' + i.find : '')).toLowerCase(); });
@@ -639,7 +674,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     catch (e) { $('lbSt').textContent = '실패: ' + e.message; }
     $('lbScan').disabled = false;
   });
-  $('lbQ').addEventListener('input', lbPaint);
+  $('lbQ').addEventListener('input', () => { lbS.page = 0; lbPaint(); });
   // the code -> its record in 품번 검색; "수집" -> a new search there (missav and avdbs through the extension), translation stays by hand
   $('lbList').addEventListener('click', ev => {
     const a = ev.target.closest('[data-code]'), g = ev.target.closest('[data-get]');
