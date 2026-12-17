@@ -189,7 +189,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       `<button type="button" class="avc-row" data-k="${k}"${rows[k] ? '' : ' disabled'}><b>${esc(label)}</b><span>${esc(rows[k] || '-')}</span></button></div>`).join('');
   }
   // the ticks are kept with the code's record and come back with it
-  const nfoKeep = () => { if (rows.code) api('<?= site_url('avcode/record') ?>', { code: rows.code, checks: Object.keys(NFOROW).filter(k => nfoOn[k]) }).catch(() => {}); };
+  let keepT = 0;   // one write for a burst of ticks (two at once overwrote each other)
+  const nfoKeep = () => { clearTimeout(keepT); const code = rows.code, checks = () => Object.keys(NFOROW).filter(k => nfoOn[k]); keepT = setTimeout(() => { if (code && code === rows.code) api('<?= site_url('avcode/record') ?>', { code, checks: checks() }).catch(() => {}); }, 400); };
   $('avcRows').addEventListener('change', ev => { if (ev.target.dataset.nfo) { nfoOn[ev.target.dataset.nfo] = ev.target.checked; nfoKeep(); } });
   $('nfoAll').addEventListener('click', () => {
     const all = Object.keys(NFOROW).every(k => nfoOn[k]);
