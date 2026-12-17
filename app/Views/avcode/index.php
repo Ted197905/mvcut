@@ -31,8 +31,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .dp-pick-l div { padding: 5px 8px; font-size: 13px; cursor: pointer; border-radius: 6px; } .dp-pick-l div:hover { background: rgba(127,127,127,.14); }
 .dp-g { border-top: 1px solid var(--separator); padding: 10px 2px; }
 .dp-g h4 { margin: 0 0 6px; font-size: 14px; } .dp-g h4 span { font-weight: 400; color: var(--label2); font-size: 12px; margin-left: 6px; }
-.dp-f { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 12px; font-size: 13px; padding: 2px 0; }
-.dp-f span:first-child { overflow-wrap: anywhere; } .dp-f input { width: 100%; font: inherit; padding: 3px 6px; } .dp-f button[data-ren] { color: var(--label2); }
+.dp-f { display: grid; grid-template-columns: 1fr auto auto auto auto; align-items: center; gap: 12px; font-size: 13px; padding: 2px 0; }
+.dp-f span:first-child { overflow-wrap: anywhere; } .dp-f input { width: 100%; font: inherit; padding: 3px 6px; } .dp-f button[data-ren], .dp-f button[data-find] { color: var(--label2); }
+.dp-c { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--label2); padding: 2px 0 6px; }
 .dp-f button { border: 0; background: none; color: #e5484d; cursor: pointer; font-size: 13px; text-decoration: underline; } .dp-f.gone { opacity: .45; text-decoration: line-through; }
 .dp-f span:nth-child(2) { text-align: right; color: var(--label2); white-space: nowrap; }
 .avc-frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
@@ -582,6 +583,30 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (x) { dp[x.dataset.k].splice(+x.dataset.i, 1); dpPaint(); }
     if (p) { dp.to = p.dataset.pick; $('dpPick').hidden = false; dpGoTo(dp.at); }
     if (d) dpGoTo(d.dataset.p);
+    const find = ev.target.closest('[data-find]'), pickName = ev.target.closest('[data-cast]');
+    // "검색": the group's code on avdbs (through the extension) -> the Korean names under 출연 -> file name + "_" + name
+    const addName = (row, cast) => {
+      const del0 = row.querySelector('[data-del]'), full = del0.dataset.del;
+      const name = full.slice(full.lastIndexOf('\\') + 1, full.lastIndexOf('.')) + '_' + cast.trim().replace(/\s+/g, '_');
+      return api('<?= site_url('avcode/dups/rename') ?>', { file: full, name })
+        .then(j => { row.firstChild.textContent = j.show; del0.dataset.del = j.show; $('dpSt').textContent = '이름 변경됨: ' + j.show; })
+        .catch(er => { $('dpSt').textContent = '실패: ' + er.message; });
+    };
+    if (find) {
+      const row = find.parentNode, code = row.closest('.dp-g').querySelector('h4').firstChild.textContent;
+      if (row.nextElementSibling && row.nextElementSibling.classList.contains('dp-c')) row.nextElementSibling.remove();
+      find.disabled = true; $('dpSt').textContent = code + ' avdbs 검색 중...';
+      viaExt(code, 'avdbs').then(x => {
+        find.disabled = false;
+        const a = x && x.avdbs, cast = (a && a.cast) || [];
+        if (!x) { $('dpSt').textContent = '크롬 확장이 필요합니다'; return; }
+        if (!cast.length) { $('dpSt').textContent = code + ': ' + ((a && a.error) || 'avdbs에 출연 정보 없음'); return; }
+        if (cast.length === 1) { addName(row, cast[0]); return; }
+        $('dpSt').textContent = code + ': 배우 ' + cast.length + '명, 붙일 이름을 고르세요';
+        row.insertAdjacentHTML('afterend', '<div class="dp-c">붙일 이름: ' + cast.map(c => `<button class="btn secondary" type="button" data-cast="${esc(c)}">${esc(c)}</button>`).join('') + '</div>');
+      });
+    }
+    if (pickName) { const box = pickName.parentNode; addName(box.previousElementSibling, pickName.dataset.cast).then(() => box.remove()); }
     const ren = ev.target.closest('[data-ren]');
     if (ren) {
       // the name without folder and extension becomes an input: Enter saves, Esc puts it back
@@ -632,7 +657,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       dp.in = j.folders; dp.ex = j.exclude; dpPaint();
       $('dpSt').textContent = `영상 ${j.videos}개 · 품번 ${j.codes}종 · 중복 품번 ${j.groups.length}개 · 품번 없는 파일 ${j.nocode}개` + (j.bad.length ? ' · 못 찾은 폴더: ' + j.bad.join(', ') : '');
       $('dpList').innerHTML = j.groups.map(g => `<div class="dp-g"><h4>${esc(g.code)}<span>${g.files.length}개</span></h4>` +
-        g.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-ren>이름 변경</button><button type="button" data-del="${esc(f.show)}">삭제</button></div>`).join('') + '</div>').join('')
+        g.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-find>검색</button><button type="button" data-ren>이름 변경</button><button type="button" data-del="${esc(f.show)}">삭제</button></div>`).join('') + '</div>').join('')
         || '<div class="avc-st" style="padding:10px 2px">중복된 품번이 없습니다.</div>';
     } catch (e) { $('dpSt').textContent = '실패: ' + e.message; }
   });
