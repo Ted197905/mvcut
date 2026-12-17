@@ -685,6 +685,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (j.state === 'none') return;
     const what = (j.files.length > 1 ? j.files.length + '개 병합' : '변환') + (j.enc ? ' (H.264 변환)' : ' (복사)') + ' -> ' + j.out;
     $('lbJobSt').textContent = j.state === 'run' ? `${what} · ${j.pct}% · ${j.mins}분째` : j.state === 'done' ? `완료: ${what} · ${size(j.size)}` : `실패: ${what} · ${j.error}`;
+    // finished while this page watched: the new file is in the list
+    if (j.state === 'done' && lbJob.was === 'run') api('<?= site_url('avcode/lib') ?>').then(lbSet).catch(() => {});
+    lbJob.was = j.state;
     if (j.state === 'run') lbJobT = setTimeout(() => api('<?= site_url('avcode/merge') ?>').then(lbJob).catch(() => {}), 4000);
   };
   $('lbJobNo').addEventListener('click', () => api('<?= site_url('avcode/merge') ?>', { cancel: true }).then(lbJob).catch(() => {}));
