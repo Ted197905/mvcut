@@ -157,7 +157,17 @@ class Avcode extends BaseController
             $db->table('av_codes')->where('id', $row['id'])->set('searches', 'searches+1', false)->update();
             return $this->response->setJSON(self::recordOut($row) + ['saved' => true]);
         }
-        $r18 = $this->r18($code);
+        $set = $this->gather($code, $row ?: null);
+        if ($row) $db->table('av_codes')->where('id', $row['id'])->set('searches', 'searches+1', false)->update($set);
+        else $db->table('av_codes')->insert($set + ['code' => $code, 'searches' => 1, 'created_at' => $now]);
+        return $this->response->setJSON(self::recordOut($db->table('av_codes')->where('code', $code)->get()->getRowArray()) + ['saved' => false]);
+    }
+
+    /** what a search stores for a code: r18.dev (and its cover as a file), the links, missav as the server sees it; $r18 given = not asked again */
+    private function gather(string $code, ?array $row, bool $missav = true, ?array $r18 = null): array
+    {
+        $e = rawurlencode($code);
+        $r18 = $r18 ?? $this->r18($code);
         // the r18.dev page is addressed by content id (dvd_id= answers 404 for the page, 200 only for /json)
         $r18Page = 'https://r18.dev/videos/vod/movies/detail/-/' . (! empty($r18['content_id']) ? 'id=' . rawurlencode((string) $r18['content_id']) : "dvd_id=$e") . '/';
         $data = [
@@ -166,7 +176,7 @@ class Avcode extends BaseController
                 ['Google "' . $code . '"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode('"' . $code . '"'), false],   // false: link only (Google Images needs its own scripts and origin, the proxy shows nothing)
                 ['Google "' . $code . ' cover"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode($code . ' cover'), false],
             ],
-            'missav' => $this->missav($code),
+            'missav' => $missav ? $this->missav($code) : ['url' => sprintf(self::MISSAV, strtolower($code)), 'error' => '아직 수집 안 함 (새로 검색)'],
             'r18' => $r18,
         ];
         $old = $row ? (json_decode((string) $row['data'], true) ?: []) : [];
@@ -183,10 +193,8 @@ class Avcode extends BaseController
                 if (file_put_contents(self::coverFile($code, 'auto', $e2), $body) !== false) $ext = $e2;
             }
         }
-        $set = ['data' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'cover_auto' => $ext, 'updated_at' => $now];
-        if ($row) $db->table('av_codes')->where('id', $row['id'])->set('searches', 'searches+1', false)->update($set);
-        else $db->table('av_codes')->insert($set + ['code' => $code, 'searches' => 1, 'created_at' => $now]);
-        return $this->response->setJSON(self::recordOut($db->table('av_codes')->where('code', $code)->get()->getRowArray()) + ['saved' => false]);
+        $set = ['data' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'cover_auto' => $ext, 'updated_at' => gmdate('Y-m-d H:i:s')];
+        return $set;
     }
 
     /** POST /avcode/record JSON {code, missav?, avdbs?, checks?} - what the extension read, and which rows are ticked for the NFO, go into the code's record */
@@ -205,9 +213,9 @@ class Avcode extends BaseController
     /** GET /avcode/history -> the codes searched, newest first (60) */
     public function history()
     {
-        $rows = db_connect()->table('av_codes')->select('code, updated_at')->orderBy('updated_at', 'DESC')->limit(60)->get()->getResultArray();
+        $rows = db_connect()->table('av_codes')->select('code, updated_at')->where('searches >', 0)->orderBy('updated_at', 'DESC')->limit(60)->get()->getResultArray();
         return $this->response->setJSON(['codes' => array_map(static fn ($r) => ['code' => $r['code'], 'at' => self::kst((string) $r['updated_at'])], $rows),
-                                         'total' => db_connect()->table('av_codes')->countAll()]);
+                                         'total' => db_connect()->table('av_codes')->where('searches >', 0)->countAllResults()]);
     }
 
     /** GET /avcode/cover/{auto|up}/{CODE} - a kept cover */
@@ -1006,6 +1014,82 @@ class Avcode extends BaseController
         if (file_exists($to) && strcasecmp($to, $f) !== 0) return $this->response->setStatusCode(400)->setJSON(['error' => '같은 이름의 파일이 이미 있습니다']);
         if (! @rename($f, $to)) return $this->response->setStatusCode(500)->setJSON(['error' => '이름 변경 실패 (사용 중이거나 권한 없음)']);
         return $this->response->setJSON(['show' => self::win($to)]);
+    }
+
+    /**
+     * 품번 관리. GET /avcode/lib -> every code that has a video under the scan folders (the 중복 검색 lists), by code,
+     * with what av_codes knows about it. POST {scan: true} reads the folders again into av_files.
+     */
+    public function lib()
+    {
+        session_write_close();
+        $db = db_connect();
+        $dirs = self::store('dupfolders') ?: self::store('folders');
+        if ($this->request->getMethod() === 'POST') {
+            $skip = array_map(static fn ($d) => rtrim($d, '/') . '/', self::store('dupexclude'));
+            set_time_limit(900);
+            $rows = [];
+            $seen = [];
+            $nocode = 0;
+            foreach ($dirs as $dir) {
+                if (! is_dir($dir)) continue;
+                $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
+                $it->setMaxDepth(6);
+                foreach ($it as $f) {
+                    if (! $f->isFile() || ! in_array(strtolower($f->getExtension()), self::VIDEO, true)) continue;
+                    $path = $f->getPathname();
+                    if (isset($seen[$path]) || stripos($path, '/$RECYCLE.BIN/') !== false) continue;
+                    foreach ($skip as $x) if (str_starts_with($path, $x)) continue 2;
+                    $seen[$path] = true;
+                    $k = self::nameCode($f->getBasename('.' . $f->getExtension()));
+                    if ($k === null) { $nocode++; continue; }
+                    $rows[] = ['code' => $k[0], 'part' => $k[1], 'path' => $path, 'size' => (int) $f->getSize()];
+                }
+            }
+            $db->transStart();
+            $db->table('av_files')->emptyTable();
+            foreach (array_chunk($rows, 500) as $c) $db->table('av_files')->insertBatch($c);
+            $db->transComplete();
+            self::store('lib', ['scanned' => time(), 'nocode' => $nocode]);
+        }
+        $info = [];
+        foreach ($db->query('SELECT c.code, c.data, c.ko FROM av_codes c WHERE c.code IN (SELECT code FROM av_files)')->getResultArray() as $r) {
+            $d = json_decode((string) $r['data'], true) ?: [];
+            $act = (array) ($d['r18']['actresses'] ?? []);
+            $info[$r['code']] = ['title' => (string) ($d['r18']['title_ja'] ?? '') ?: (string) ($d['missav']['title'] ?? ''),
+                'cast' => array_values((array) ($d['avdbs']['cast'] ?? [])), 'jp' => array_column($act, 'kanji'),
+                'find' => implode(' ', array_merge(array_column($act, 'kana'), array_column($act, 'romaji'))),
+                'r18' => ! isset($d['r18']['error']), 'more' => isset($d['avdbs']['cast']) || ! isset($d['missav']['error']), 'ko' => strlen((string) $r['ko']) > 5];
+        }
+        $codes = [];
+        foreach ($db->table('av_files')->orderBy('code')->orderBy('part')->get()->getResultArray() as $f) {
+            $codes[$f['code']] ??= ['code' => $f['code'], 'files' => [], 'info' => $info[$f['code']] ?? null];
+            $codes[$f['code']]['files'][] = ['show' => self::win($f['path']), 'size' => (int) $f['size'], 'part' => $f['part']];
+        }
+        uksort($codes, 'strnatcasecmp');
+        $m = self::store('lib');
+        return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $dirs), 'exclude' => array_map([self::class, 'win'], self::store('dupexclude')),
+            'scanned' => isset($m['scanned']) ? date('m-d H:i', $m['scanned']) : '', 'nocode' => $m['nocode'] ?? 0, 'codes' => array_values($codes),
+            'left' => count($codes) - count($info)]);
+    }
+
+    /** POST /avcode/lib/fill - r18.dev for a few of the scanned codes that have no record yet (the page calls it until none is left) */
+    public function libFill()
+    {
+        session_write_close();
+        set_time_limit(120);
+        $db = db_connect();
+        $q = 'FROM av_files f LEFT JOIN av_codes c ON c.code = f.code WHERE c.id IS NULL';
+        $done = [];
+        foreach ($db->query("SELECT DISTINCT f.code $q ORDER BY f.code LIMIT 3")->getResultArray() as $r) {
+            $code = $r['code'];
+            // r18.dev has no FC2 works: recorded as such without asking
+            $set = $this->gather($code, null, false, str_starts_with($code, 'FC2') ? ['error' => 'r18.dev에 없는 계열'] : null);
+            $now = gmdate('Y-m-d H:i:s');
+            $db->table('av_codes')->ignore(true)->insert($set + ['code' => $code, 'searches' => 0, 'created_at' => $now]);
+            $done[] = $code;
+        }
+        return $this->response->setJSON(['done' => $done, 'left' => (int) $db->query("SELECT COUNT(DISTINCT f.code) n $q")->getRow()->n]);
     }
 
     /** GET /avcode/dirs?path=U:\x -> the folders inside it, for picking one by mouse; no path -> the drives */

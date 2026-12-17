@@ -20,6 +20,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-tabs button.on { background: var(--blue); color: #fff; font-weight: 600; }
 [data-body][hidden] { display: none; }
 .avc-nfo textarea { width: min(720px, 100%); font: inherit; font-size: 14px; padding: 8px 12px; border: 1px solid var(--separator); border-radius: 10px; background: var(--bg-elev); color: var(--label); }
+.lb-r { border-top: 1px solid var(--separator); padding: 8px 2px; display: grid; grid-template-columns: 150px 1fr auto; gap: 4px 12px; font-size: 13px; align-items: baseline; }
+.lb-r a { font-weight: 600; font-size: 14px; cursor: pointer; } .lb-r .t { overflow-wrap: anywhere; } .lb-r .a { color: var(--label2); }
+.lb-r .f { grid-column: 2 / 4; color: var(--label2); overflow-wrap: anywhere; } .lb-r button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 13px; text-decoration: underline; }
+.lb-r .tag { font-size: 11px; padding: 0 6px; border-radius: 999px; background: rgba(127,127,127,.15); color: var(--label2); margin-left: 4px; font-weight: 400; }
 .dp-sec { font-size: 13px; color: var(--label2); margin: 10px 0 6px; display: flex; gap: 10px; align-items: center; }
 .dp-items { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px; }
 .dp-it { display: inline-flex; gap: 8px; align-items: center; background: var(--fill, rgba(127,127,127,.14)); border-radius: 8px; padding: 5px 6px 5px 10px; font-size: 13px; }
@@ -106,6 +110,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <button type="button" data-tab="search" class="on">검색</button>
     <button type="button" data-tab="actors">배우 <span id="acCount"></span></button>
     <button type="button" data-tab="dups">중복 검색</button>
+    <button type="button" data-tab="lib">품번 관리 <span id="lbCount"></span></button>
   </div>
   <div data-body="search">
   <form class="avc-bar" id="avcForm">
@@ -157,6 +162,22 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       <button class="btn" type="button" id="fdAdd">폴더 추가</button>
       <button class="btn secondary" type="button" id="fdRe">영상 목록 다시 읽기</button>
     </div>
+  </div>
+  </div>
+  <div data-body="lib" hidden>
+  <div class="avc-box avc-nfo" style="margin-top:0">
+    <h3>품번 관리: 가진 영상을 품번 순으로 봅니다. 폴더는 중복 검색 탭의 검색 폴더 / 제외 폴더를 같이 씁니다. 정보는 품번 검색과 같은 기록을 씁니다</h3>
+    <div class="avc-st" id="lbDirs"></div>
+    <div class="avc-bar" style="margin:8px 0">
+      <button class="btn" type="button" id="lbScan">폴더 스캔</button>
+      <button class="btn secondary" type="button" id="lbFill" hidden></button>
+      <span class="avc-st" id="lbSt"></span>
+    </div>
+    <div class="avc-bar" style="margin:8px 0">
+      <input id="lbQ" placeholder="품번 또는 배우 이름 (ABW-296, 스즈모리)" autocomplete="off" spellcheck="false" style="flex:1">
+      <span class="avc-st" id="lbFound"></span>
+    </div>
+    <div id="lbList"></div>
   </div>
   </div>
   <div data-body="dups" hidden>
@@ -570,7 +591,62 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     history.replaceState(null, '', name === 'search' ? location.pathname + location.search : '#' + name);
   }
   $('avcTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-tab]'); if (b) tab(b.dataset.tab); });
-  if (['#actors', '#dups'].includes(location.hash)) tab(location.hash.slice(1));
+  if (['#actors', '#dups', '#lib'].includes(location.hash)) tab(location.hash.slice(1));
+
+  // ---- 품번 관리: the scanned videos by code; what is known about a code is the 품번 검색 record
+  const lb = { codes: [], filling: false };
+  const flat = v => String(v).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^([A-Z]+)0+(\d{3,})$/, '$1$2');   // "abw-0296" = "ABW296"
+  const lbPaint = () => {
+    const q = $('lbQ').value.trim(), qf = flat(q), ql = q.toLowerCase();
+    const hit = !q ? lb.codes : lb.codes.filter(c => (qf.length > 1 && flat(c.code).includes(qf)) || c.hay.includes(ql));
+    $('lbFound').textContent = q ? (hit.length ? hit.length + '종 있음' : '파일 없음') : '';
+    $('lbList').innerHTML = hit.slice(0, 300).map(c => {
+      const i = c.info;
+      return `<div class="lb-r"><span><a data-code="${esc(c.code)}">${esc(c.code)}</a>${i && i.ko ? '<span class="tag">번역</span>' : ''}</span>` +
+        `<span class="t">${i ? esc(i.title || (i.r18 ? '' : 'r18.dev에 없음')) : '정보 없음'} <span class="a">${i ? esc((i.cast.length ? i.cast : i.jp).join(', ')) : ''}</span></span>` +
+        `<button type="button" data-get="${esc(c.code)}">${i && i.more ? '다시 수집' : '수집'}</button>` +
+        `<span></span><span class="f">${c.files.map(f => esc(f.show) + ' · ' + (f.part ? '분할 ' + esc(f.part) + ' · ' : '') + size(f.size)).join('<br>')}</span></div>`;
+    }).join('') + (hit.length > 300 ? `<div class="avc-st" style="padding:10px 2px">${hit.length}종 중 300종만 표시. 검색어로 좁히세요.</div>` : '');
+  };
+  const lbSet = j => {
+    lb.codes = j.codes;
+    lb.codes.forEach(c => { const i = c.info; c.hay = (c.files.map(f => f.show).join(' ') + ' ' + (i ? i.title + ' ' + i.cast.join(' ') + ' ' + i.jp.join(' ') + ' ' + i.find : '')).toLowerCase(); });
+    $('lbCount').textContent = j.codes.length || '';
+    $('lbDirs').textContent = '폴더: ' + j.folders.join(', ') + (j.exclude.length ? ' · 제외: ' + j.exclude.join(', ') : '');
+    $('lbSt').textContent = j.scanned ? `품번 ${j.codes.length}종 · 영상 ${j.codes.reduce((n, c) => n + c.files.length, 0)}개 · 품번 없는 파일 ${j.nocode}개 · ${j.scanned} 스캔` : '아직 스캔하지 않았습니다';
+    lbLeft(j.left);
+    lbPaint();
+  };
+  const lbLeft = n => { $('lbFill').hidden = !n; $('lbFill').textContent = lb.filling ? `r18.dev 수집 멈춤 (${n}종 남음)` : `r18.dev 수집 계속 (${n}종 남음)`; };
+  // r18.dev for the codes without a record, a few per call, for as long as the page is open or until stopped
+  const lbFill = async () => {
+    if (lb.filling) return;
+    lb.filling = true;
+    try {
+      for (;;) {
+        const j = await api('<?= site_url('avcode/lib/fill') ?>', {});
+        lbLeft(j.left);
+        if (!lb.filling || !j.left || !j.done.length) break;
+      }
+    } catch (e) { $('lbSt').textContent = 'r18.dev 수집 실패: ' + e.message; }
+    lb.filling = false;
+    api('<?= site_url('avcode/lib') ?>').then(lbSet).catch(() => {});
+  };
+  $('lbFill').addEventListener('click', () => { if (lb.filling) { lb.filling = false; $('lbFill').textContent = '멈추는 중...'; } else lbFill(); });
+  $('lbScan').addEventListener('click', async () => {
+    $('lbScan').disabled = true; $('lbSt').textContent = '스캔 중... (영상이 많으면 오래 걸립니다)';
+    try { const j = await api('<?= site_url('avcode/lib') ?>', { scan: true }); lbSet(j); if (j.left) lbFill(); }
+    catch (e) { $('lbSt').textContent = '실패: ' + e.message; }
+    $('lbScan').disabled = false;
+  });
+  $('lbQ').addEventListener('input', lbPaint);
+  // the code -> its record in 품번 검색; "수집" -> a new search there (missav and avdbs through the extension), translation stays by hand
+  $('lbList').addEventListener('click', ev => {
+    const a = ev.target.closest('[data-code]'), g = ev.target.closest('[data-get]');
+    if (!a && !g) return;
+    $('avcQ').value = (a || g).dataset[a ? 'code' : 'get']; if (g) freshGo = true;
+    tab('search'); $('avcForm').requestSubmit();
+  });
 
   // ---- 중복 검색: scans only when "검색" is pressed
   const size = b => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(0) + ' MB';
@@ -845,7 +921,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('acSt').textContent = `avdbs 갱신 끝: ${ok} / ${ids.length}명`;
   });
   // after the page's own scripts (MV.csrf comes from app.js, which loads after this block)
-  window.addEventListener('load', () => { api('<?= site_url('avcode/dups') ?>').then(j => { dp.in = j.folders; dp.ex = j.exclude; dpPaint(); }).catch(() => {}); histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
+  window.addEventListener('load', () => { api('<?= site_url('avcode/dups') ?>').then(j => { dp.in = j.folders; dp.ex = j.exclude; dpPaint(); }).catch(() => {}); api('<?= site_url('avcode/lib') ?>').then(lbSet).catch(() => {}); histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
 
 })();
 </script>
