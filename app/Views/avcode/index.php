@@ -15,6 +15,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-rowwrap > label { flex: 0 0 150px; display: flex; gap: 6px; align-items: center; padding: 9px 0 0 8px; font-size: 11px; color: var(--label2); cursor: pointer; }
 .avc-rowwrap > .avc-row { flex: 1; min-width: 0; }
 #avcHist a { cursor: pointer; }
+.avc-tabs { display: flex; gap: 6px; margin: -4px 0 14px; }
+.avc-tabs button { border: 0; background: rgba(127,127,127,.14); color: var(--label2); border-radius: 8px; padding: 6px 16px; font: inherit; font-size: 14px; cursor: pointer; }
+.avc-tabs button.on { background: var(--blue); color: #fff; font-weight: 600; }
+[data-body][hidden] { display: none; }
 .avc-frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
 .avc-frames .avc-box { padding: 8px; }
 .avc-frames h3 { display: flex; gap: 8px; align-items: baseline; }
@@ -79,6 +83,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 </style>
 <main class="avc">
   <h1>품번 검색</h1>
+  <div class="avc-tabs" id="avcTabs">
+    <button type="button" data-tab="search" class="on">검색</button>
+    <button type="button" data-tab="actors">배우 <span id="acCount"></span></button>
+  </div>
+  <div data-body="search">
   <form class="avc-bar" id="avcForm">
     <input id="avcQ" placeholder="NNPJ-567" autocomplete="off" autofocus>
     <button class="btn" type="submit">검색</button>
@@ -118,16 +127,6 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div class="avc-cropwrap"><div class="avc-crop" id="avcCrop"><img id="avcImg" alt="" draggable="false"><div class="avc-sel" id="avcSel"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div></div>
   </div>
   <div class="avc-refs" id="avcRefs"></div>
-  <div class="sq-layer" id="sqLayer" hidden>
-    <div class="sq-card">
-      <h3>배우 사진 자르기: 네모를 끌어 옮기고, 모서리 점으로 크기를 바꿉니다 <span class="avc-st" id="sqSt"></span></h3>
-      <div class="sq-wrap"><div class="avc-crop" id="sqCrop"><img id="sqImg" alt="" draggable="false"><div class="avc-sel" id="sqSel"><i data-h="se"></i></div></div></div>
-      <div class="avc-bar" style="margin:12px 0 0; justify-content:flex-end">
-        <button class="btn secondary" type="button" id="sqCancel">취소</button>
-        <button class="btn" type="button" id="sqOk">이 부분으로 저장</button>
-      </div>
-    </div>
-  </div>
   <div class="avc-frames" id="avcFrames"></div>
 
   <div class="avc-box avc-nfo">
@@ -139,13 +138,26 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       <button class="btn secondary" type="button" id="fdRe">영상 목록 다시 읽기</button>
     </div>
   </div>
-  <div class="avc-box avc-nfo">
+  </div>
+  <div data-body="actors" hidden>
+  <div class="avc-box avc-nfo" style="margin-top:0">
     <h3>배우 관리: NFO에 들어가는 이름과 사진 <span class="avc-st" id="acSt"></span></h3>
     <div class="avc-bar" style="margin-bottom:4px">
       <input id="acQ" placeholder="이름 검색" autocomplete="off">
       <button class="btn secondary" type="button" id="acNew">새 배우</button>
     </div>
     <div id="acList"></div>
+  </div>
+  </div>
+  <div class="sq-layer" id="sqLayer" hidden>
+    <div class="sq-card">
+      <h3>배우 사진 자르기: 네모를 끌어 옮기고, 모서리 점으로 크기를 바꿉니다 <span class="avc-st" id="sqSt"></span></h3>
+      <div class="sq-wrap"><div class="avc-crop" id="sqCrop"><img id="sqImg" alt="" draggable="false"><div class="avc-sel" id="sqSel"><i data-h="se"></i></div></div></div>
+      <div class="avc-bar" style="margin:12px 0 0; justify-content:flex-end">
+        <button class="btn secondary" type="button" id="sqCancel">취소</button>
+        <button class="btn" type="button" id="sqOk">이 부분으로 저장</button>
+      </div>
+    </div>
   </div>
 </main>
 <script>
@@ -503,6 +515,15 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   $('fdRe').addEventListener('click', () => fdDo({ reindex: true }));
   $('fdList').addEventListener('click', ev => { const b = ev.target.closest('[data-rm]'); if (b) fdDo({ remove: b.dataset.rm }); });
 
+  // ---- tabs: 검색 | 배우 (kept in the address as #actors, so a reload stays there)
+  function tab(name) {
+    document.querySelectorAll('#avcTabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+    document.querySelectorAll('[data-body]').forEach(d => { d.hidden = d.dataset.body !== name; });
+    history.replaceState(null, '', name === 'actors' ? '#actors' : location.pathname + location.search);
+  }
+  $('avcTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-tab]'); if (b) tab(b.dataset.tab); });
+  if (location.hash === '#actors') tab('actors');
+
   // ---- 배우 관리
   let acts = [];
   const acRow = a => `<div class="act-row" data-id="${a.id}"><img src="${esc(pic(a))}" alt="" loading="lazy">` +
@@ -515,7 +536,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       `<button type="button" class="act-src${a.src === k ? ' on' : ''}" data-pick="${k}" title="이 사진을 사용"><img src="${esc(a.imgs[k])}" alt="" loading="lazy"><span class="tag${k === 'manual' ? ' on' : ''}">${srcTag(a, k)}</span></button>`).join('') + `</span></div>`;
   const acPaint = () => { $('acList').innerHTML = acts.map(acRow).join(''); };
   async function acLoad() {
-    try { const j = await api(U.actors + '?q=' + encodeURIComponent($('acQ').value.trim())); acts = j.actors; acPaint(); $('acSt').textContent = `전체 ${j.total}명` + (j.total > acts.length ? ` · ${acts.length}명 표시` : ''); }
+    try { const j = await api(U.actors + '?q=' + encodeURIComponent($('acQ').value.trim())); acts = j.actors; acPaint(); $('acCount').textContent = j.total; $('acSt').textContent = `전체 ${j.total}명` + (j.total > acts.length ? ` · ${acts.length}명 표시` : ''); }
     catch (e) { $('acSt').textContent = '실패: ' + e.message; }
   }
   let acT = 0;
