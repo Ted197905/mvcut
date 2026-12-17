@@ -585,28 +585,32 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (d) dpGoTo(d.dataset.p);
     const find = ev.target.closest('[data-find]'), pickName = ev.target.closest('[data-cast]');
     // "검색": the group's code on avdbs (through the extension) -> the Korean names under 출연 -> file name + "_" + name
+    // what happened is written under the row itself (the status line at the top is out of sight in a long list)
+    const note = (row, html) => {
+      if (row.nextElementSibling && row.nextElementSibling.classList.contains('dp-c')) row.nextElementSibling.remove();
+      if (html) row.insertAdjacentHTML('afterend', '<div class="dp-c">' + html + '</div>');
+    };
     const addName = (row, cast) => {
       const del0 = row.querySelector('[data-del]'), full = del0.dataset.del;
-      const name = full.slice(full.lastIndexOf('\\') + 1, full.lastIndexOf('.')) + '_' + cast.trim().replace(/\s+/g, '_');
-      return api('<?= site_url('avcode/dups/rename') ?>', { file: full, name })
-        .then(j => { row.firstChild.textContent = j.show; del0.dataset.del = j.show; $('dpSt').textContent = '이름 변경됨: ' + j.show; })
-        .catch(er => { $('dpSt').textContent = '실패: ' + er.message; });
+      const base = full.slice(full.lastIndexOf('\\') + 1, full.lastIndexOf('.')), tag = cast.trim().replace(/\s+/g, '_');
+      if (base.includes(tag)) { note(row, '이미 이름에 들어 있음: ' + esc(tag)); return Promise.resolve(); }
+      return api('<?= site_url('avcode/dups/rename') ?>', { file: full, name: base + '_' + tag })
+        .then(j => { row.firstChild.textContent = j.show; del0.dataset.del = j.show; note(row, '이름 변경됨'); })
+        .catch(er => { note(row, '실패: ' + esc(er.message)); });
     };
     if (find) {
       const row = find.parentNode, code = row.closest('.dp-g').querySelector('h4').firstChild.textContent;
-      if (row.nextElementSibling && row.nextElementSibling.classList.contains('dp-c')) row.nextElementSibling.remove();
-      find.disabled = true; $('dpSt').textContent = code + ' avdbs 검색 중...';
+      find.disabled = true; note(row, esc(code) + ' avdbs 검색 중...');
       viaExt(code, 'avdbs').then(x => {
         find.disabled = false;
         const a = x && x.avdbs, cast = (a && a.cast) || [];
-        if (!x) { $('dpSt').textContent = '크롬 확장이 필요합니다'; return; }
-        if (!cast.length) { $('dpSt').textContent = code + ': ' + ((a && a.error) || 'avdbs에 출연 정보 없음'); return; }
+        if (!x) { note(row, '크롬 확장이 필요합니다'); return; }
+        if (!cast.length) { note(row, esc((a && a.error) || 'avdbs에 출연 정보 없음')); return; }
         if (cast.length === 1) { addName(row, cast[0]); return; }
-        $('dpSt').textContent = code + ': 배우 ' + cast.length + '명, 붙일 이름을 고르세요';
-        row.insertAdjacentHTML('afterend', '<div class="dp-c">붙일 이름: ' + cast.map(c => `<button class="btn secondary" type="button" data-cast="${esc(c)}">${esc(c)}</button>`).join('') + '</div>');
+        note(row, '붙일 이름: ' + cast.map(c => `<button class="btn secondary" type="button" data-cast="${esc(c)}">${esc(c)}</button>`).join(''));
       });
     }
-    if (pickName) { const box = pickName.parentNode; addName(box.previousElementSibling, pickName.dataset.cast).then(() => box.remove()); }
+    if (pickName) addName(pickName.parentNode.previousElementSibling, pickName.dataset.cast);
     const ren = ev.target.closest('[data-ren]');
     if (ren) {
       // the name without folder and extension becomes an input: Enter saves, Esc puts it back
@@ -631,7 +635,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = '영구 삭제 확인'; setTimeout(() => { if (del.isConnected && !del.disabled) { delete del.dataset.sure; del.textContent = '삭제'; } }, 4000); return; }
       del.disabled = true;
       api('<?= site_url('avcode/dups/delete') ?>', { file: del.dataset.del })
-        .then(() => { del.parentNode.classList.add('gone'); del.remove(); })
+        .then(() => { const r = del.parentNode; note(r, ''); r.classList.add('gone'); r.querySelectorAll('button').forEach(q => q.remove()); })
         .catch(e => { del.disabled = false; delete del.dataset.sure; del.textContent = '삭제'; $('dpSt').textContent = '실패: ' + e.message; });
     }
   });
