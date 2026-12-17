@@ -955,6 +955,7 @@ class Avcode extends BaseController
                 if (! $f->isFile() || ! in_array(strtolower($f->getExtension()), self::VIDEO, true)) continue;
                 $path = $f->getPathname();
                 if (isset($seen[$path])) continue;   // a folder given inside another one
+                if (stripos($path, '/$RECYCLE.BIN/') !== false) continue;   // each drive's recycle bin
                 foreach ($skip as $x) if (str_starts_with($path, $x)) continue 2;
                 $seen[$path] = true;
                 $n++;
@@ -973,6 +974,19 @@ class Avcode extends BaseController
         }
         usort($groups, static fn ($a, $b) => strnatcasecmp($a['code'], $b['code']));
         return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $dirs), 'bad' => $bad, 'videos' => $n, 'nocode' => $nocode, 'codes' => count($by), 'groups' => $groups, 'exclude' => array_map([self::class, 'win'], self::store('dupexclude'))]);
+    }
+
+    /** POST /avcode/dups/delete {file: "U:\\x\\a.mp4"} - deletes one video for good (no recycle bin from here); only inside the 중복 검색 folders */
+    public function dupDelete()
+    {
+        session_write_close();
+        $f = self::drive((string) (($this->request->getJSON(true) ?: [])['file'] ?? ''));
+        $ok = false;
+        if ($f !== null) foreach (self::store('dupfolders') as $d) if (str_starts_with($f, rtrim($d, '/') . '/')) $ok = true;
+        if (! $ok || ! is_file($f) || ! in_array(strtolower(pathinfo($f, PATHINFO_EXTENSION)), self::VIDEO, true)) return $this->response->setStatusCode(400)->setJSON(['error' => '검색 폴더 안의 영상이 아닙니다']);
+        if (! @unlink($f)) return $this->response->setStatusCode(500)->setJSON(['error' => '삭제 실패 (사용 중이거나 권한 없음)']);
+        log_message('notice', 'avcode dups: deleted ' . $f);
+        return $this->response->setJSON(['ok' => true]);
     }
 
     /** GET /avcode/dirs?path=U:\x -> the folders inside it, for picking one by mouse; no path -> the drives */

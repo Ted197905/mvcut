@@ -31,8 +31,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .dp-pick-l div { padding: 5px 8px; font-size: 13px; cursor: pointer; border-radius: 6px; } .dp-pick-l div:hover { background: rgba(127,127,127,.14); }
 .dp-g { border-top: 1px solid var(--separator); padding: 10px 2px; }
 .dp-g h4 { margin: 0 0 6px; font-size: 14px; } .dp-g h4 span { font-weight: 400; color: var(--label2); font-size: 12px; margin-left: 6px; }
-.dp-f { display: grid; grid-template-columns: 1fr 90px; gap: 12px; font-size: 13px; padding: 2px 0; }
-.dp-f span:first-child { overflow-wrap: anywhere; } .dp-f span:last-child { text-align: right; color: var(--label2); white-space: nowrap; }
+.dp-f { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; font-size: 13px; padding: 2px 0; }
+.dp-f span:first-child { overflow-wrap: anywhere; } .dp-f button { border: 0; background: none; color: #e5484d; cursor: pointer; font-size: 13px; text-decoration: underline; } .dp-f.gone { opacity: .45; text-decoration: line-through; }
+.dp-f span:nth-child(2) { text-align: right; color: var(--label2); white-space: nowrap; }
 .avc-frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
 .avc-frames .avc-box { padding: 8px; }
 .avc-frames h3 { display: flex; gap: 8px; align-items: baseline; }
@@ -580,6 +581,15 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (x) { dp[x.dataset.k].splice(+x.dataset.i, 1); dpPaint(); }
     if (p) { dp.to = p.dataset.pick; $('dpPick').hidden = false; dpGoTo(dp.at); }
     if (d) dpGoTo(d.dataset.p);
+    const del = ev.target.closest('[data-del]');
+    if (del) {
+      // first press arms, second press deletes: there is no recycle bin on this path
+      if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = '영구 삭제 확인'; setTimeout(() => { if (del.isConnected && !del.disabled) { delete del.dataset.sure; del.textContent = '삭제'; } }, 4000); return; }
+      del.disabled = true;
+      api('<?= site_url('avcode/dups/delete') ?>', { file: del.dataset.del })
+        .then(() => { del.parentNode.classList.add('gone'); del.remove(); })
+        .catch(e => { del.disabled = false; delete del.dataset.sure; del.textContent = '삭제'; $('dpSt').textContent = '실패: ' + e.message; });
+    }
   });
   // the browser cannot hand over a real folder path, so the server lists this PC's folders to click through
   const dpGoTo = async path => {
@@ -603,7 +613,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       dp.in = j.folders; dp.ex = j.exclude; dpPaint();
       $('dpSt').textContent = `영상 ${j.videos}개 · 품번 ${j.codes}종 · 중복 품번 ${j.groups.length}개 · 품번 없는 파일 ${j.nocode}개` + (j.bad.length ? ' · 못 찾은 폴더: ' + j.bad.join(', ') : '');
       $('dpList').innerHTML = j.groups.map(g => `<div class="dp-g"><h4>${esc(g.code)}<span>${g.files.length}개</span></h4>` +
-        g.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span></div>`).join('') + '</div>').join('')
+        g.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-del="${esc(f.show)}">삭제</button></div>`).join('') + '</div>').join('')
         || '<div class="avc-st" style="padding:10px 2px">중복된 품번이 없습니다.</div>';
     } catch (e) { $('dpSt').textContent = '실패: ' + e.message; }
   });
