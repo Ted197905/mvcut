@@ -20,6 +20,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-tabs button.on { background: var(--blue); color: #fff; font-weight: 600; }
 [data-body][hidden] { display: none; }
 .avc-nfo textarea { width: min(720px, 100%); font: inherit; font-size: 14px; padding: 8px 12px; border: 1px solid var(--separator); border-radius: 10px; background: var(--bg-elev); color: var(--label); }
+.lb-r .dp-f { grid-template-columns: 1fr auto auto auto auto auto; }
 .lb-az { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; color: var(--label2); margin: 6px 0; }
 .lb-az button { border: 1px solid var(--separator); background: none; color: inherit; border-radius: 6px; min-width: 28px; padding: 3px 7px; cursor: pointer; font-size: 13px; }
 .lb-az button.on { background: var(--blue); border-color: var(--blue); color: #fff; } .lb-az button:disabled { opacity: .35; cursor: default; }
@@ -176,6 +177,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       <button class="btn secondary" type="button" id="lbFill" hidden></button>
       <span class="avc-st" id="lbSt"></span>
     </div>
+    <div class="avc-bar" id="lbJob" style="margin:8px 0" hidden><span class="avc-st" id="lbJobSt"></span><button class="btn secondary" type="button" id="lbJobNo">취소</button></div>
     <div class="avc-bar" style="margin:8px 0">
       <input id="lbQ" placeholder="품번 또는 배우 이름 (ABW-296, 스즈모리)" autocomplete="off" spellcheck="false" style="flex:1">
       <span class="avc-st" id="lbFound"></span>
@@ -630,8 +632,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       const i = c.info;
       return `<div class="lb-r" data-g="${esc(c.code)}"><span><a data-code="${esc(c.code)}">${esc(c.code)}</a>${i && i.ko ? '<span class="tag">번역</span>' : ''}</span>` +
         `<span class="t">${i ? esc(i.title || (i.r18 ? '' : 'r18.dev에 없음')) : '정보 없음'} <span class="a">${i ? esc((i.cast.length ? i.cast : i.jp).join(', ')) : ''}</span></span>` +
-        `<button type="button" data-get="${esc(c.code)}">${i && i.more ? '다시 수집' : '수집'}</button>` +
-        `<span></span><span class="f">${c.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-find>검색</button><button type="button" data-ren>이름 변경</button><button type="button" data-del="${esc(f.show)}">삭제</button></div>`).join('')}</span></div>`;
+        `<span><button type="button" data-merge title="체크한 파일을 하나의 mkv로 (wmv, avi는 H.264로 변환)">병합/변환</button> <button type="button" data-get="${esc(c.code)}">${i && i.more ? '다시 수집' : '수집'}</button></span>` +
+        `<span></span><span class="f">${c.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-find>검색</button><button type="button" data-ren>이름 변경</button><button type="button" data-del="${esc(f.show)}">삭제</button><input type="checkbox" data-sel title="병합/변환할 파일"></div>`).join('')}</span></div>`;
     }).join('');
   };
   document.querySelector('[data-body="lib"]').addEventListener('click', ev => {
@@ -673,6 +675,25 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     try { const j = await api('<?= site_url('avcode/lib') ?>', { scan: true }); lbSet(j); if (j.left) lbFill(); }
     catch (e) { $('lbSt').textContent = '실패: ' + e.message; }
     $('lbScan').disabled = false;
+  });
+  // 병합 / 변환: ffmpeg works on the server by itself; this only shows how far it is
+  let lbJobT = 0;
+  const lbJob = j => {
+    clearTimeout(lbJobT);
+    $('lbJob').hidden = j.state === 'none';
+    $('lbJobNo').hidden = j.state !== 'run';
+    if (j.state === 'none') return;
+    const what = (j.files.length > 1 ? j.files.length + '개 병합' : '변환') + (j.enc ? ' (H.264 변환)' : ' (복사)') + ' -> ' + j.out;
+    $('lbJobSt').textContent = j.state === 'run' ? `${what} · ${j.pct}% · ${j.mins}분째` : j.state === 'done' ? `완료: ${what} · ${size(j.size)}` : `실패: ${what} · ${j.error}`;
+    if (j.state === 'run') lbJobT = setTimeout(() => api('<?= site_url('avcode/merge') ?>').then(lbJob).catch(() => {}), 4000);
+  };
+  $('lbJobNo').addEventListener('click', () => api('<?= site_url('avcode/merge') ?>', { cancel: true }).then(lbJob).catch(() => {}));
+  $('lbList').addEventListener('click', ev => {
+    const m = ev.target.closest('[data-merge]');
+    if (!m) return;
+    const files = [...m.closest('.lb-r').querySelectorAll('.dp-f:not(.gone)')].filter(r => r.querySelector('[data-sel]').checked).map(r => r.querySelector('[data-del]').dataset.del);
+    if (!files.length) { $('lbJob').hidden = false; $('lbJobNo').hidden = true; $('lbJobSt').textContent = '병합/변환할 파일을 줄 끝의 체크박스로 고르세요'; return; }
+    api('<?= site_url('avcode/merge') ?>', { files }).then(lbJob).catch(e => { $('lbJob').hidden = false; $('lbJobSt').textContent = '실패: ' + e.message; });
   });
   $('lbQ').addEventListener('input', () => { lbS.page = 0; lbPaint(); });
   // the code -> its record in 품번 검색; "수집" -> a new search there (missav and avdbs through the extension), translation stays by hand
@@ -958,7 +979,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('acSt').textContent = `avdbs 갱신 끝: ${ok} / ${ids.length}명`;
   });
   // after the page's own scripts (MV.csrf comes from app.js, which loads after this block)
-  window.addEventListener('load', () => { api('<?= site_url('avcode/dups') ?>').then(j => { dp.in = j.folders; dp.ex = j.exclude; dpPaint(); }).catch(() => {}); api('<?= site_url('avcode/lib') ?>').then(lbSet).catch(() => {}); histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
+  window.addEventListener('load', () => { api('<?= site_url('avcode/dups') ?>').then(j => { dp.in = j.folders; dp.ex = j.exclude; dpPaint(); }).catch(() => {}); api('<?= site_url('avcode/lib') ?>').then(lbSet).catch(() => {}); api('<?= site_url('avcode/merge') ?>').then(lbJob).catch(() => {}); histLoad(); api(U.folders).then(fdPaint).catch(e => { $('fdSt').textContent = '실패: ' + e.message; }); acLoad(); });
 
 })();
 </script>

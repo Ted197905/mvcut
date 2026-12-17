@@ -230,6 +230,8 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('lib', 'Avcode::lib');
         $routes->post('lib', 'Avcode::lib');
         $routes->post('lib/fill', 'Avcode::libFill');
+        $routes->get('merge', 'Avcode::merge');
+        $routes->post('merge', 'Avcode::merge');
         $routes->post('dups', 'Avcode::dups');
         $routes->post('dups/delete', 'Avcode::dupDelete');
         $routes->post('dups/rename', 'Avcode::dupRename');

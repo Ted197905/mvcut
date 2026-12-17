@@ -1094,6 +1094,86 @@ class Avcode extends BaseController
         return $this->response->setJSON(['done' => $done, 'left' => (int) $db->query("SELECT COUNT(DISTINCT f.code) n $q")->getRow()->n]);
     }
 
+    /** a video of the 중복 검색 / 품번 관리 folders, as a server path; null for anything else */
+    private static function scanFile(string $p): ?string
+    {
+        $f = self::drive($p);
+        if ($f === null || ! is_file($f) || ! in_array(strtolower(pathinfo($f, PATHINFO_EXTENSION)), self::VIDEO, true)) return null;
+        foreach (self::store('dupfolders') as $d) if (str_starts_with($f, rtrim($d, '/') . '/')) return $f;
+        return null;
+    }
+
+    /**
+     * 병합 / 변환. POST /avcode/merge {files: [...]} joins the files in the order given into one .mkv beside the first
+     * (one file: only converted). Streams are copied; with a .wmv or .avi among them the picture is encoded to H.264
+     * (x264 medium, CRF 22, same size) and the sound still copied. ffmpeg runs on its own, one job at a time;
+     * the originals stay. POST {cancel: true} stops it. GET -> how far it is.
+     */
+    public function merge()
+    {
+        session_write_close();
+        $job = self::store('merge');
+        $run = static fn (array $j): bool => ! empty($j['pid']) && ! is_file($j['tmp'] . '.rc') && posix_kill((int) $j['pid'], 0);
+        if ($this->request->getMethod() === 'POST') {
+            $in = $this->request->getJSON(true) ?: [];
+            if (! empty($in['cancel'])) {
+                if ($job && $run($job)) { posix_kill(-(int) $job['pid'], SIGTERM); $job['error'] = '취소함'; self::store('merge', $job); }
+                return $this->mergeOut(self::store('merge'), false);
+            }
+            if ($job && $run($job)) return $this->response->setStatusCode(409)->setJSON(['error' => '다른 병합이 진행 중입니다']);
+            $files = array_values(array_unique(array_filter(array_map(static fn ($p) => self::scanFile((string) $p), (array) ($in['files'] ?? [])))));
+            if (! $files || count($files) !== count((array) ($in['files'] ?? []))) return $this->response->setStatusCode(400)->setJSON(['error' => '검색 폴더 안의 영상이 아닌 파일이 있습니다']);
+            $ext = array_map(static fn ($f) => strtolower(pathinfo($f, PATHINFO_EXTENSION)), $files);
+            $enc = (bool) array_intersect($ext, ['wmv', 'avi']);
+            if (count($files) === 1 && ! $enc) return $this->response->setStatusCode(400)->setJSON(['error' => '파일 하나만 고르면 변환입니다: wmv, avi만 됩니다']);
+            // the name: what the chosen names have in common ("DV-1195-1", "DV-1195-2" -> "DV-1195")
+            $names = array_map(static fn ($f) => pathinfo($f, PATHINFO_FILENAME), $files);
+            $base = $names[0];
+            foreach ($names as $n) while ($base !== '' && ! str_starts_with($n, $base)) $base = mb_substr($base, 0, -1);
+            $base = rtrim($base, " -_.([") ?: $names[0];
+            $out = dirname($files[0]) . '/' . $base . '.mkv';
+            if (file_exists($out)) $out = dirname($files[0]) . '/' . $base . (count($files) > 1 ? '_merged' : '_h264') . '.mkv';
+            if (file_exists($out)) return $this->response->setStatusCode(400)->setJSON(['error' => '결과 파일이 이미 있습니다: ' . self::win($out)]);
+            $total = 0.0;
+            foreach ($files as $f) $total += (float) shell_exec('ffprobe -v error -show_entries format=duration -of csv=p=0 ' . escapeshellarg($f) . ' 2>/dev/null');
+            $tmp = WRITEPATH . 'avcode-merge-' . bin2hex(random_bytes(4));
+            file_put_contents($tmp . '.txt', implode('', array_map(static fn ($f) => "file '" . str_replace("'", "'\\''", $f) . "'\n", $files)));
+            $part = $out . '.part';
+            $cmd = 'ffmpeg -nostdin -y -f concat -safe 0 -i ' . escapeshellarg($tmp . '.txt') . ' -map 0:v:0 -map 0:a? '
+                 . ($enc ? '-c:v libx264 -preset medium -crf 22 -pix_fmt yuv420p' : '-c:v copy') . ' -c:a copy -f matroska -progress ' . escapeshellarg($tmp . '.prog')
+                 . ' -nostats ' . escapeshellarg($part) . ' 2> ' . escapeshellarg($tmp . '.log');
+            $sh = $cmd . '; rc=$?; if [ $rc -eq 0 ]; then mv ' . escapeshellarg($part) . ' ' . escapeshellarg($out) . '; else rm -f ' . escapeshellarg($part) . '; fi; echo $rc > ' . escapeshellarg($tmp . '.rc');
+            $pid = (int) shell_exec('setsid nohup sh -c ' . escapeshellarg($sh) . ' > /dev/null 2>&1 & echo $!');
+            if ($pid < 2) return $this->response->setStatusCode(500)->setJSON(['error' => 'ffmpeg를 시작하지 못했습니다']);
+            $job = ['pid' => $pid, 'tmp' => $tmp, 'out' => $out, 'files' => $files, 'total' => $total, 'enc' => $enc, 'started' => time()];
+            self::store('merge', $job);
+        }
+        return $this->mergeOut($job, $job && $run($job));
+    }
+
+    private function mergeOut(array $job, bool $running)
+    {
+        if (! $job) return $this->response->setJSON(['state' => 'none']);
+        $o = ['out' => self::win($job['out']), 'files' => array_map([self::class, 'win'], $job['files']), 'enc' => $job['enc'], 'mins' => (int) round((time() - $job['started']) / 60)];
+        if ($running) {
+            $us = preg_match_all('/^out_time_us=(\d+)/m', (string) @file_get_contents($job['tmp'] . '.prog'), $m) ? (int) end($m[1]) : 0;
+            return $this->response->setJSON($o + ['state' => 'run', 'pct' => $job['total'] > 0 ? min(99, (int) floor($us / 10000 / $job['total'])) : 0]);
+        }
+        $rc = is_file($job['tmp'] . '.rc') ? trim((string) file_get_contents($job['tmp'] . '.rc')) : '';
+        if ($rc === '0' && is_file($job['out'])) {
+            if (empty($job['listed'])) {   // once: the new file joins the 품번 관리 list
+                $k = self::nameCode(pathinfo($job['out'], PATHINFO_FILENAME));
+                if ($k) db_connect()->table('av_files')->insert(['code' => $k[0], 'part' => $k[1], 'path' => $job['out'], 'size' => (int) filesize($job['out'])]);
+                $job['listed'] = true;
+                self::store('merge', $job);
+                foreach (['.txt', '.prog', '.log', '.rc'] as $e) @unlink($job['tmp'] . $e);
+            }
+            return $this->response->setJSON($o + ['state' => 'done', 'size' => (int) filesize($job['out'])]);
+        }
+        $log = array_slice(array_filter(explode("\n", (string) @file_get_contents($job['tmp'] . '.log'))), -2);
+        return $this->response->setJSON($o + ['state' => 'fail', 'error' => $job['error'] ?? (trim(implode(' / ', $log)) ?: '중단됨')]);
+    }
+
     /** GET /avcode/dirs?path=U:\x -> the folders inside it, for picking one by mouse; no path -> the drives */
     public function dirs()
     {
