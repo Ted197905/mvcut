@@ -172,8 +172,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
             const a = await (await fetch(AV + '/menu/actor.php?actor_idx=' + c.idx, opt)).text();
             // the heading reads "한글 / 日本語 / English"
             const esc = c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const h = a.match(new RegExp('>\\s*' + esc + '\\s*/\\s*([^/<]+?)\\s*/\\s*([^<]+?)\\s*<'));
-            if (h) { p.ja = h[1].trim(); p.en = h[2].trim(); }
+            const h = a.match(new RegExp('>\\s*' + esc + '\\s*/\\s*([^/<]+?)\\s*(?:/\\s*([^<]+?)\\s*)?<'));   // the English part is not always there
+            if (h) { p.ja = h[1].trim(); p.en = (h[2] || '').trim(); }
             const og = (a.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/) || [])[1] || '';
             if (/^https:\/\/[a-z0-9]+\.avdbs\.com\/actor\//.test(og)) {
               const r = await fetch(og);
