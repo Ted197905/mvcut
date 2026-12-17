@@ -145,7 +145,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div class="avc-bar" style="margin-bottom:4px">
       <input id="acQ" placeholder="이름 검색" autocomplete="off">
       <button class="btn secondary" type="button" id="acNew">새 배우</button>
-      <button class="btn secondary" type="button" id="acAll">avdbs로 전체 갱신</button>
+      <button class="btn secondary" type="button" id="acAll" title="avdbs 사진이 아직 없는 배우를 20초에 한 명씩 갱신합니다 (avdbs가 연속 검색을 막아서 천천히)">avdbs로 전체 갱신</button>
     </div>
     <div id="acList"></div>
   </div>
@@ -670,12 +670,18 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   $('acAll').addEventListener('click', async () => {
     if (acBusy) { acBusy = false; return; }   // a second press stops it
     acBusy = true; $('acAll').textContent = '갱신 중지';
-    const ids = acts.filter(a => a.id).map(a => a.id);
+    // those without a photo from avdbs yet (a run stopped or cut short goes on where it was). avdbs answers "none" to every
+    // search after about five in a row (2026-12-17: 4 of 32 at one every 3 s, fine again a minute later), so: one actor
+    // every 20 s, and a "none" is asked once more after a minute before it is believed.
+    const ids = acts.filter(a => a.id && !(a.imgs || {}).avdbs).map(a => a.id);
+    const wait = sec => new Promise(r => setTimeout(r, sec * 1000));
     let ok = 0;
     for (let i = 0; i < ids.length && acBusy; i++) {
-      $('acSt').textContent = `avdbs 갱신 ${i + 1} / ${ids.length}`;
-      if (await acAvdbs(ids[i])) ok++;
-      await new Promise(r => setTimeout(r, 1500));   // one actor at a time, with a pause
+      $('acSt').textContent = `avdbs 갱신 ${i + 1} / ${ids.length} (20초에 한 명)`;
+      let done = await acAvdbs(ids[i]);
+      if (!done && acBusy) { $('acSt').textContent = `avdbs 갱신 ${i + 1} / ${ids.length}: 결과 없음, 1분 뒤 한 번 더`; await wait(60); if (acBusy) done = await acAvdbs(ids[i]); }
+      if (done) ok++;
+      if (i < ids.length - 1 && acBusy) await wait(20);
     }
     acBusy = false; $('acAll').textContent = 'avdbs로 전체 갱신';
     $('acSt').textContent = `avdbs 갱신 끝: ${ok} / ${ids.length}명`;
