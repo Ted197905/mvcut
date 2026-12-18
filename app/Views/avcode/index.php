@@ -14,6 +14,10 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .avc-rowwrap { display: flex; align-items: flex-start; gap: 4px; }
 .avc-rowwrap > label { flex: 0 0 150px; display: flex; gap: 6px; align-items: center; padding: 9px 0 0 8px; font-size: 11px; color: var(--label2); cursor: pointer; }
 .avc-rowwrap > .avc-row { flex: 1; min-width: 0; }
+.avc-row b i { font-style: normal; font-weight: 400; font-size: 11px; padding: 0 6px; border-radius: 999px; background: rgba(52,199,89,.18); color: #1f8a3b; }
+.avc-edit { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 12px; text-decoration: underline; white-space: nowrap; padding-top: 10px; }
+.avc-hand { flex: 1; display: grid; grid-template-columns: 150px 1fr auto auto; gap: 10px; align-items: start; padding: 8px 10px; }
+.avc-hand b { font-weight: 600; font-size: 12px; color: var(--label2); } .avc-hand textarea { width: 100%; font: inherit; font-size: 14px; padding: 6px 8px; }
 #avcHist a { cursor: pointer; }
 .avc-tabs { display: flex; gap: 6px; margin: -4px 0 14px; }
 .avc-tabs button { border: 0; background: rgba(127,127,127,.14); color: var(--label2); border-radius: 8px; padding: 6px 16px; font: inherit; font-size: 14px; cursor: pointer; }
@@ -250,14 +254,32 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   const NFOROW = { title_ko: '제목, 제목 정렬', title_ja: '원제', release_date: '원래 이용 가능', plot_ko: '요약', directors_kanji: '감독' };
   const NFOF = { title_ko: ['title', 'sorttitle'], title_ja: ['originaltitle'], release_date: ['premiered'], plot_ko: ['plot'], directors_kanji: ['director'] };
   let nfoOn = {};   // row key -> ticked; nothing ticked after a search
+  // 번역된 제목 / 줄거리 typed by hand (translated elsewhere): kept with the code's record, used instead of the model's
+  const HAND = ['title_ko', 'plot_ko'];
+  let manual = {}, editK = '';
   function copyRows() {
     $('avcCopy').hidden = false;
     const cast = rows.cast || [];   // one row for each name on the avdbs page
     cast.forEach((n, i) => { rows['cast' + i] = n; });
     $('avcRows').innerHTML = ROWS.concat(cast.map((n, i) => ['cast' + i, '출연 (avdbs)' + (cast.length > 1 ? ' ' + (i + 1) : '')])).map(([k, label]) =>
       `<div class="avc-rowwrap"><label>${NFOROW[k] ? `<input type="checkbox" data-nfo="${k}"${nfoOn[k] ? ' checked' : ''}> NFO: ${NFOROW[k]}` : ''}</label>` +
-      `<button type="button" class="avc-row" data-k="${k}"${rows[k] ? '' : ' disabled'}><b>${esc(label)}</b><span>${esc(rows[k] || '-')}</span></button></div>`).join('');
+      (editK === k ? `<div class="avc-hand"><b>${esc(label)}</b><textarea rows="${k === 'plot_ko' ? 6 : 2}">${esc(rows[k] || (k === 'title_ko' ? rows.code + ' ' : ''))}</textarea>` +
+                     `<button class="btn" type="button" data-hand="save">저장</button><button class="btn secondary" type="button" data-hand="no">취소</button></div>`
+        : `<button type="button" class="avc-row" data-k="${k}"${rows[k] ? '' : ' disabled'}><b>${esc(label)}${manual[k] ? ' <i>직접 입력</i>' : ''}</b><span>${esc(rows[k] || '-')}</span></button>` +
+          (HAND.includes(k) ? `<button type="button" class="avc-edit" data-edit="${k}">직접 입력</button>` : '')) + '</div>').join('');
+    const ta = $('avcRows').querySelector('textarea'); if (ta) ta.focus();
   }
+  $('avcRows').addEventListener('click', ev => {
+    const e = ev.target.closest('[data-edit]'), h = ev.target.closest('[data-hand]');
+    if (e) { editK = e.dataset.edit; copyRows(); }
+    if (!h) return;
+    if (h.dataset.hand === 'save') {   // emptied = back to the model's translation
+      const v = $('avcRows').querySelector('textarea').value.trim();
+      if (v) manual[editK] = v; else delete manual[editK];
+      api('<?= site_url('avcode/record') ?>', { code: rows.code, manual }).catch(() => {});
+    }
+    editK = ''; useKo();
+  });
   // the ticks are kept with the code's record and come back with it
   let keepT = 0;   // one write for a burst of ticks (two at once overwrote each other)
   const nfoKeep = () => { clearTimeout(keepT); const code = rows.code, checks = () => Object.keys(NFOROW).filter(k => nfoOn[k]); keepT = setTimeout(() => { if (code && code === rows.code) api('<?= site_url('avcode/record') ?>', { code, checks: checks() }).catch(() => {}); }, 400); };
@@ -328,6 +350,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       rows.title_ko = t ? rows.code + ' ' + t : '';   // the code in front, as it is
       rows.plot_ko = line(ko, 'description');
     } else { rows.title_ko = ''; rows.plot_ko = ''; }
+    HAND.forEach(k => { if (manual[k]) rows[k] = manual[k]; });
     copyRows();
   }
   document.querySelectorAll('[name=avcUse]').forEach(r => r.addEventListener('change', useKo));
@@ -408,6 +431,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
               // what r18.dev lacks comes from missav's rows, then from avdbs' (there in Korean)
               release_date: r.release_date || mi['配信開始日'] || mi['発売日'] || (ai['출시'] || '').replace(/\./g, '-'),
               actresses_kana: r.actresses_kana || mi['女優'] || ((av && av.cast) || []).join(', '), directors_kanji: r.directors_kanji || mi['監督'] || ai['감독'] || '' };
+    manual = {}; editK = ''; HAND.forEach(k => { if (d.manual && d.manual[k]) manual[k] = d.manual[k]; });
     (d.checks || []).forEach(k => { if (NFOROW[k]) nfoOn[k] = true; });   // as they were ticked the last time
     copyRows();
     nfoStart(d.code, (av && av.cast) || [], r.actresses || [], (av && av.people) || []);
