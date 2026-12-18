@@ -181,7 +181,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       <button class="btn secondary" type="button" id="lbFill" hidden></button>
       <span class="avc-st" id="lbSt"></span>
     </div>
-    <div class="avc-bar" id="lbJob" style="margin:8px 0" hidden><span class="avc-st" id="lbJobSt"></span><button class="btn secondary" type="button" id="lbJobNo">취소</button></div>
+    <div class="avc-bar" id="lbJob" style="margin:8px 0" hidden><span class="avc-st" id="lbJobSt"></span><button class="btn secondary" type="button" id="lbJobNo">취소</button><button class="btn secondary" type="button" id="lbJobClr">대기 비우기</button></div>
     <div class="avc-bar" style="margin:8px 0">
       <input id="lbQ" placeholder="품번 또는 배우 이름 (ABW-296, 스즈모리)" autocomplete="off" spellcheck="false" style="flex:1">
       <span class="avc-st" id="lbFound"></span>
@@ -710,23 +710,24 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   let lbJobT = 0;
   const lbJob = j => {
     clearTimeout(lbJobT);
-    $('lbJob').hidden = j.state === 'none';
-    $('lbJobNo').hidden = j.state !== 'run';
-    if (j.state === 'none') return;
-    const what = (j.files.length > 1 ? j.files.length + '개 병합' : '변환') + (j.enc ? ' (H.264 변환)' : ' (복사)') + ' -> ' + j.out;
-    $('lbJobSt').textContent = j.state === 'run' ? `${what} · ${j.pct}% · ${j.mins}분째` : j.state === 'done' ? `완료: ${what} · ${size(j.size)}` : `실패: ${what} · ${j.error}`;
-    // finished while this page watched: the new file is in the list
-    if (j.state === 'done' && lbJob.was === 'run') api('<?= site_url('avcode/lib') ?>').then(lbSet).catch(() => {});
-    lbJob.was = j.state;
-    if (j.state === 'run') lbJobT = setTimeout(() => api('<?= site_url('avcode/merge') ?>').then(lbJob).catch(() => {}), 4000);
+    const run = j.state === 'run', q = j.queue || [], log = j.log || [];
+    $('lbJob').hidden = !run && !q.length && !log.length;
+    $('lbJobNo').hidden = !run; $('lbJobClr').hidden = !q.length;
+    $('lbJobSt').innerHTML = (run ? `${j.n > 1 ? j.n + '개 병합' : '변환'}${j.enc ? ' (H.264 변환)' : ' (복사)'} -> ${esc(j.out)} · ${j.pct}% · ${j.mins}분째` : '진행 중인 작업 없음') +
+      (q.length ? `<br>대기 ${q.length}건: ${q.map(esc).join(' / ')}` : '') + (log.length ? '<br>' + log.slice(0, 3).map(esc).join('<br>') : '');
+    // a job ended while this page watched: the new file is in the list
+    if (lbJob.log !== undefined && lbJob.log !== (log[0] || '')) api('<?= site_url('avcode/lib') ?>').then(lbSet).catch(() => {});
+    lbJob.log = log[0] || '';
+    if (run || q.length) lbJobT = setTimeout(() => api('<?= site_url('avcode/merge') ?>').then(lbJob).catch(() => {}), 4000);
   };
   $('lbJobNo').addEventListener('click', () => api('<?= site_url('avcode/merge') ?>', { cancel: true }).then(lbJob).catch(() => {}));
+  $('lbJobClr').addEventListener('click', () => api('<?= site_url('avcode/merge') ?>', { clear: true }).then(lbJob).catch(() => {}));
   $('lbList').addEventListener('click', ev => {
     const m = ev.target.closest('[data-merge]');
     if (!m) return;
     const files = [...m.closest('.lb-r').querySelectorAll('.dp-f:not(.gone)')].filter(r => r.querySelector('[data-sel]').checked).map(r => r.querySelector('[data-del]').dataset.del);
     if (!files.length) { $('lbJob').hidden = false; $('lbJobNo').hidden = true; $('lbJobSt').textContent = '병합/변환할 파일을 줄 끝의 체크박스로 고르세요'; return; }
-    api('<?= site_url('avcode/merge') ?>', { files }).then(lbJob).catch(e => { $('lbJob').hidden = false; $('lbJobSt').textContent = '실패: ' + e.message; });
+    api('<?= site_url('avcode/merge') ?>', { files }).then(lbJob).catch(e => { $('lbJob').hidden = false; $('lbJobSt').insertAdjacentHTML('beforeend', '<br>넣지 못함: ' + esc(e.message)); });
   });
   $('lbQ').addEventListener('input', () => { lbS.page = 0; lbPaint(); });
   // the code -> its record in 품번 검색; "수집" -> a new search there (missav and avdbs through the extension), translation stays by hand

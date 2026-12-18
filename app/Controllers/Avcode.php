@@ -1111,72 +1111,123 @@ class Avcode extends BaseController
     /**
      * 병합 / 변환. POST /avcode/merge {files: [...]} joins the files in the order given into one .mkv beside the first
      * (one file: only converted). Streams are copied; with a .wmv or .avi among them the picture is encoded to H.264
-     * (the GPU's NVENC, preset p5, CQ 23, same size) and the sound still copied. ffmpeg runs on its own, one job at a time;
-     * the originals stay. POST {cancel: true} stops it. GET -> how far it is.
+     * (the GPU's NVENC, preset p5, CQ 23, same size) and the sound still copied. ffmpeg runs on its own, one job at a
+     * time: a request made meanwhile waits in a queue (refused when one of its files is already running or waiting)
+     * and is started by the job before it (spark avcode:mergenext). The originals stay.
+     * POST {cancel: true} stops the running one, {clear: true} empties the queue. GET -> how far it is.
      */
     public function merge()
     {
         session_write_close();
-        $job = self::store('merge');
-        $run = static fn (array $j): bool => ! empty($j['pid']) && ! is_file($j['tmp'] . '.rc') && posix_kill((int) $j['pid'], 0);
         if ($this->request->getMethod() === 'POST') {
             $in = $this->request->getJSON(true) ?: [];
-            if (! empty($in['cancel'])) {
-                if ($job && $run($job)) { posix_kill(-(int) $job['pid'], SIGTERM); $job['error'] = '취소함'; self::store('merge', $job); }
-                return $this->mergeOut(self::store('merge'), false);
+            if (! empty($in['clear'])) self::store('mergeq', []);
+            elseif (! empty($in['cancel'])) {
+                $job = self::store('merge');
+                if ($job && self::mergeRuns($job)) {
+                    posix_kill(-(int) $job['pid'], SIGTERM);   // the job's shell goes with it, so what it would have done is done here
+                    usleep(500000);
+                    @unlink($job['out'] . '.part');
+                    $job['error'] = '취소함';
+                    self::store('merge', $job);
+                    self::mergeNext();
+                }
+            } else {
+                $files = array_values(array_unique(array_filter(array_map(static fn ($p) => self::scanFile((string) $p), (array) ($in['files'] ?? [])))));
+                if (! $files || count($files) !== count((array) ($in['files'] ?? []))) return $this->response->setStatusCode(400)->setJSON(['error' => '검색 폴더 안의 영상이 아닌 파일이 있습니다']);
+                $ext = array_map(static fn ($f) => strtolower(pathinfo($f, PATHINFO_EXTENSION)), $files);
+                if (count($files) === 1 && ! array_intersect($ext, ['wmv', 'avi'])) return $this->response->setStatusCode(400)->setJSON(['error' => '파일 하나만 고르면 변환입니다: wmv, avi만 됩니다']);
+                $lock = fopen(WRITEPATH . 'avcode-merge.lock', 'c');
+                flock($lock, LOCK_EX);
+                $job = self::store('merge');
+                $busy = $job && self::mergeRuns($job) ? $job['files'] : [];
+                $q = self::store('mergeq');
+                foreach ($q as $w) $busy = array_merge($busy, $w);
+                $dup = array_intersect($files, $busy);
+                if (! $dup) { $q[] = $files; self::store('mergeq', $q); }
+                flock($lock, LOCK_UN);
+                if ($dup) return $this->response->setStatusCode(409)->setJSON(['error' => '이미 진행 중이거나 대기 중인 파일입니다: ' . basename(reset($dup))]);
+                self::mergeNext();   // starts it now when nothing is running
             }
-            if ($job && $run($job)) return $this->response->setStatusCode(409)->setJSON(['error' => '다른 병합이 진행 중입니다']);
-            $files = array_values(array_unique(array_filter(array_map(static fn ($p) => self::scanFile((string) $p), (array) ($in['files'] ?? [])))));
-            if (! $files || count($files) !== count((array) ($in['files'] ?? []))) return $this->response->setStatusCode(400)->setJSON(['error' => '검색 폴더 안의 영상이 아닌 파일이 있습니다']);
-            $ext = array_map(static fn ($f) => strtolower(pathinfo($f, PATHINFO_EXTENSION)), $files);
-            $enc = (bool) array_intersect($ext, ['wmv', 'avi']);
-            if (count($files) === 1 && ! $enc) return $this->response->setStatusCode(400)->setJSON(['error' => '파일 하나만 고르면 변환입니다: wmv, avi만 됩니다']);
-            // the name: what the chosen names have in common ("DV-1195-1", "DV-1195-2" -> "DV-1195")
-            $names = array_map(static fn ($f) => pathinfo($f, PATHINFO_FILENAME), $files);
-            $base = $names[0];
-            foreach ($names as $n) while ($base !== '' && ! str_starts_with($n, $base)) $base = mb_substr($base, 0, -1);
-            $base = rtrim($base, " -_.([") ?: $names[0];
-            $out = dirname($files[0]) . '/' . $base . '.mkv';
-            if (file_exists($out)) $out = dirname($files[0]) . '/' . $base . (count($files) > 1 ? '_merged' : '_h264') . '.mkv';
-            if (file_exists($out)) return $this->response->setStatusCode(400)->setJSON(['error' => '결과 파일이 이미 있습니다: ' . self::win($out)]);
-            $total = 0.0;
-            foreach ($files as $f) $total += (float) shell_exec('ffprobe -v error -show_entries format=duration -of csv=p=0 ' . escapeshellarg($f) . ' 2>/dev/null');
-            $tmp = WRITEPATH . 'avcode-merge-' . bin2hex(random_bytes(4));
-            file_put_contents($tmp . '.txt', implode('', array_map(static fn ($f) => "file '" . str_replace("'", "'\\''", $f) . "'\n", $files)));
-            $part = $out . '.part';
-            $cmd = 'ffmpeg -nostdin -y -f concat -safe 0 -i ' . escapeshellarg($tmp . '.txt') . ' -map 0:v:0 -map 0:a? '
-                 . ($enc ? '-c:v h264_nvenc -preset p5 -rc vbr -cq 23 -b:v 0 -pix_fmt yuv420p' : '-c:v copy') . ' -c:a copy -f matroska -progress ' . escapeshellarg($tmp . '.prog')
-                 . ' -nostats ' . escapeshellarg($part) . ' 2> ' . escapeshellarg($tmp . '.log');
-            $sh = $cmd . '; rc=$?; if [ $rc -eq 0 ]; then mv ' . escapeshellarg($part) . ' ' . escapeshellarg($out) . '; else rm -f ' . escapeshellarg($part) . '; fi; echo $rc > ' . escapeshellarg($tmp . '.rc');
-            $pid = (int) shell_exec('setsid nohup sh -c ' . escapeshellarg($sh) . ' > /dev/null 2>&1 & echo $!');
-            if ($pid < 2) return $this->response->setStatusCode(500)->setJSON(['error' => 'ffmpeg를 시작하지 못했습니다']);
-            $job = ['pid' => $pid, 'tmp' => $tmp, 'out' => $out, 'files' => $files, 'total' => $total, 'enc' => $enc, 'started' => time()];
-            self::store('merge', $job);
         }
-        return $this->mergeOut($job, $job && $run($job));
-    }
-
-    private function mergeOut(array $job, bool $running)
-    {
-        if (! $job) return $this->response->setJSON(['state' => 'none']);
-        $o = ['out' => self::win($job['out']), 'files' => array_map([self::class, 'win'], $job['files']), 'enc' => $job['enc'], 'mins' => (int) round((time() - $job['started']) / 60)];
-        if ($running) {
+        $job = self::store('merge');
+        $o = ['queue' => array_map(static fn ($w) => count($w) . '개: ' . basename($w[0]), self::store('mergeq')), 'log' => self::store('mergelog')];
+        if (! $job) return $this->response->setJSON($o + ['state' => 'none']);
+        $o += ['out' => self::win($job['out']), 'n' => count($job['files']), 'enc' => $job['enc'], 'mins' => (int) round((time() - $job['started']) / 60)];
+        if (self::mergeRuns($job)) {
             $us = preg_match_all('/^out_time_us=(\d+)/m', (string) @file_get_contents($job['tmp'] . '.prog'), $m) ? (int) end($m[1]) : 0;
             return $this->response->setJSON($o + ['state' => 'run', 'pct' => $job['total'] > 0 ? min(99, (int) floor($us / 10000 / $job['total'])) : 0]);
         }
-        $rc = is_file($job['tmp'] . '.rc') ? trim((string) file_get_contents($job['tmp'] . '.rc')) : '';
-        if ($rc === '0' && is_file($job['out'])) {
-            if (empty($job['listed'])) {   // once: the new file joins the 품번 관리 list
+        self::mergeNext();   // a job that ended without calling it (server restart): closed here
+        return $this->response->setJSON(['state' => 'idle', 'log' => self::store('mergelog')] + $o);
+    }
+
+    private static function mergeRuns(array $j): bool
+    {
+        return ! empty($j['pid']) && empty($j['closed']) && ! is_file($j['tmp'] . '.rc') && posix_kill((int) $j['pid'], 0);
+    }
+
+    /** closes the job that ended (its file joins 품번 관리, its result goes to the log), then starts the first one waiting that can start */
+    public static function mergeNext(): void
+    {
+        $lock = fopen(WRITEPATH . 'avcode-merge.lock', 'c');
+        flock($lock, LOCK_EX);
+        $job = self::store('merge');
+        if ($job && self::mergeRuns($job)) { flock($lock, LOCK_UN); return; }
+        $log = self::store('mergelog');
+        $note = static function (string $out, string $res) use (&$log): void { array_unshift($log, date('m-d H:i') . ' ' . $res . ': ' . self::win($out)); $log = array_slice($log, 0, 8); };
+        if ($job && empty($job['closed'])) {
+            $rc = is_file($job['tmp'] . '.rc') ? trim((string) file_get_contents($job['tmp'] . '.rc')) : '';
+            if ($rc === '0' && is_file($job['out'])) {
                 $k = self::nameCode(pathinfo($job['out'], PATHINFO_FILENAME));
                 if ($k) db_connect()->table('av_files')->insert(['code' => $k[0], 'part' => $k[1], 'path' => $job['out'], 'size' => (int) filesize($job['out'])]);
-                $job['listed'] = true;
-                self::store('merge', $job);
-                foreach (['.txt', '.prog', '.log', '.rc'] as $e) @unlink($job['tmp'] . $e);
+                $note($job['out'], '완료');
+            } else {
+                $err = array_slice(array_filter(explode("\n", (string) @file_get_contents($job['tmp'] . '.log'))), -2);
+                $note($job['out'], '실패 (' . ($job['error'] ?? (trim(implode(' / ', $err)) ?: '중단됨')) . ')');
             }
-            return $this->response->setJSON($o + ['state' => 'done', 'size' => (int) filesize($job['out'])]);
+            foreach (['.txt', '.prog', '.log', '.rc'] as $e) @unlink($job['tmp'] . $e);
+            $job['closed'] = true;
+            self::store('merge', $job);
         }
-        $log = array_slice(array_filter(explode("\n", (string) @file_get_contents($job['tmp'] . '.log'))), -2);
-        return $this->response->setJSON($o + ['state' => 'fail', 'error' => $job['error'] ?? (trim(implode(' / ', $log)) ?: '중단됨')]);
+        $q = self::store('mergeq');
+        while ($q) {
+            $files = array_shift($q);
+            $r = self::mergeStart($files);
+            if (is_array($r)) { self::store('merge', $r); break; }
+            $note($files[0], '실패 (' . $r . ')');
+        }
+        self::store('mergeq', $q);
+        self::store('mergelog', $log);
+        flock($lock, LOCK_UN);
+    }
+
+    /** starts ffmpeg for these files: the job, or why it could not start */
+    private static function mergeStart(array $files)
+    {
+        foreach ($files as $f) if (! is_file($f)) return '파일이 없어졌습니다: ' . basename($f);
+        $enc = (bool) array_intersect(array_map(static fn ($f) => strtolower(pathinfo($f, PATHINFO_EXTENSION)), $files), ['wmv', 'avi']);
+        // the name: what the chosen names have in common ("DV-1195-1", "DV-1195-2" -> "DV-1195")
+        $names = array_map(static fn ($f) => pathinfo($f, PATHINFO_FILENAME), $files);
+        $base = $names[0];
+        foreach ($names as $n) while ($base !== '' && ! str_starts_with($n, $base)) $base = mb_substr($base, 0, -1);
+        $base = rtrim($base, " -_.([") ?: $names[0];
+        $out = dirname($files[0]) . '/' . $base . '.mkv';
+        if (file_exists($out)) $out = dirname($files[0]) . '/' . $base . (count($files) > 1 ? '_merged' : '_h264') . '.mkv';
+        if (file_exists($out)) return '결과 파일이 이미 있습니다';
+        $total = 0.0;
+        foreach ($files as $f) $total += (float) shell_exec('ffprobe -v error -show_entries format=duration -of csv=p=0 ' . escapeshellarg($f) . ' 2>/dev/null');
+        $tmp = WRITEPATH . 'avcode-merge-' . bin2hex(random_bytes(4));
+        file_put_contents($tmp . '.txt', implode('', array_map(static fn ($f) => "file '" . str_replace("'", "'\\''", $f) . "'\n", $files)));
+        $part = $out . '.part';
+        $cmd = 'ffmpeg -nostdin -y -f concat -safe 0 -i ' . escapeshellarg($tmp . '.txt') . ' -map 0:v:0 -map 0:a? '
+             . ($enc ? '-c:v h264_nvenc -preset p5 -rc vbr -cq 23 -b:v 0 -pix_fmt yuv420p' : '-c:v copy') . ' -c:a copy -f matroska -progress ' . escapeshellarg($tmp . '.prog')
+             . ' -nostats ' . escapeshellarg($part) . ' 2> ' . escapeshellarg($tmp . '.log');
+        $sh = $cmd . '; rc=$?; if [ $rc -eq 0 ]; then mv ' . escapeshellarg($part) . ' ' . escapeshellarg($out) . '; else rm -f ' . escapeshellarg($part) . '; fi; echo $rc > ' . escapeshellarg($tmp . '.rc')
+            . '; php ' . escapeshellarg(ROOTPATH . 'spark') . ' avcode:mergenext > /dev/null 2>&1';
+        $pid = (int) shell_exec('setsid nohup sh -c ' . escapeshellarg($sh) . ' > /dev/null 2>&1 & echo $!');
+        if ($pid < 2) return 'ffmpeg를 시작하지 못했습니다';
+        return ['pid' => $pid, 'tmp' => $tmp, 'out' => $out, 'files' => $files, 'total' => $total, 'enc' => $enc, 'started' => time()];
     }
 
     /** GET /avcode/dirs?path=U:\x -> the folders inside it, for picking one by mouse; no path -> the drives */
