@@ -1125,7 +1125,7 @@ class Avcode extends BaseController
             elseif (! empty($in['cancel'])) {
                 $job = self::store('merge');
                 if ($job && self::mergeRuns($job)) {
-                    posix_kill(-(int) $job['pid'], SIGTERM);   // the job's shell goes with it, so what it would have done is done here
+                    posix_kill(-(int) $job['pid'], 15);   // the job's shell goes with it, so what it would have done is done here
                     usleep(500000);
                     @unlink($job['out'] . '.part');
                     $job['error'] = '취소함';
