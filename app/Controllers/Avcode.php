@@ -696,6 +696,8 @@ class Avcode extends BaseController
             }
             $was = $row;
             foreach ($names as $col => $v) if ($row[$col] === '' && $v !== '') $row[$col] = $v;
+            // made earlier from r18.dev alone (its name is the Japanese one): avdbs' Korean name takes its place
+            if (preg_match('/\p{Hangul}/u', $name) && ! preg_match('/\p{Hangul}/u', $row['name']) && preg_match('/[\x{3040}-\x{30ff}\x{4e00}-\x{9fff}]/u', $row['name'])) $row['name'] = $name;
             $gone = array_values(array_filter(explode(',', $row['img_gone'])));
             $looked = array_key_exists('img', $p);   // the extension read the actor's page just now
             $fresh = false;
@@ -712,7 +714,7 @@ class Avcode extends BaseController
                 $gone = $ok ? array_diff($gone, ['dmm']) : ($row['img_dmm'] !== '' ? array_merge($gone, ['dmm']) : $gone);
             }
             $row['img_gone'] = implode(',', array_unique($gone));
-            $set = array_diff_assoc(array_intersect_key($row, array_flip(['name_ja', 'name_kana', 'name_romaji', 'img_avdbs', 'img_dmm', 'img_gone'])), $was);
+            $set = array_diff_assoc(array_intersect_key($row, array_flip(['name', 'name_ja', 'name_kana', 'name_romaji', 'img_avdbs', 'img_dmm', 'img_gone'])), $was);
             if ($set) { $row['updated_at'] = $now; $db->table('av_actors')->where('id', $row['id'])->update($set + ['updated_at' => $now]); }
             elseif ($fresh) { $row['updated_at'] = $now; $db->table('av_actors')->where('id', $row['id'])->update(['updated_at' => $now]); }   // same type, new bytes
             $out[] = self::actorOut($row) + ['made' => $made];
