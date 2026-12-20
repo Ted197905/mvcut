@@ -252,10 +252,10 @@ class Avcode extends BaseController
      */
     public function poster()
     {
-        $file = self::drive((string) $this->request->getPost('path'));
-        $inside = $file !== null && array_filter(self::store('folders'), static fn ($d) => str_starts_with($file, rtrim($d, '/') . '/'));
+        [$file, $why] = self::videoIn((string) $this->request->getPost('path'));
+        if ($file === null) return $this->response->setStatusCode(400)->setJSON(['error' => $why]);
         $f = $this->request->getFile('file');
-        if (! $inside || ! is_file($file) || ! $f || ! $f->isValid() || $f->getMimeType() !== 'image/jpeg') return $this->response->setStatusCode(400)->setJSON(['error' => '등록 폴더 안의 영상과 JPEG 이미지가 필요합니다.']);
+        if (! $f || ! $f->isValid() || $f->getMimeType() !== 'image/jpeg') return $this->response->setStatusCode(400)->setJSON(['error' => 'JPEG 이미지가 필요합니다.']);
         $dst = preg_replace('/\.[^.\/]+$/', '', $file) . '-poster.jpg';
         if (! @copy($f->getTempName(), $dst)) return $this->response->setStatusCode(500)->setJSON(['error' => '포스터를 쓸 수 없습니다: ' . self::win($dst)]);
         return $this->response->setJSON(['ok' => true, 'poster' => self::win($dst)]);
@@ -453,6 +453,21 @@ class Avcode extends BaseController
         if (preg_match('#^([A-Za-z]):[\\\\/]*(.*)$#s', $p, $m)) $p = '/mnt/' . strtolower($m[1]) . '/' . str_replace('\\', '/', $m[2]);
         $r = realpath($p);
         return $r !== false && preg_match('#^/mnt/[a-z](/|$)#', $r) ? $r : null;
+    }
+
+    /** a video in a registered folder: [real path, ''] or [null, why not] (the reason is shown on the page) */
+    private static function videoIn(string $p): array
+    {
+        $p = trim(trim($p), "\"'");
+        $raw = preg_match('#^([A-Za-z]):[\\\\/]*(.*)$#s', $p, $m) ? '/mnt/' . strtolower($m[1]) . '/' . str_replace('\\', '/', $m[2]) : $p;
+        $real = realpath($raw);
+        if ($real === false || ! is_file($real)) return [null, '영상 파일이 없습니다 (옮겨졌거나 이름이 바뀜): ' . self::win($raw) . ' -> "영상 목록 다시 읽기" 후 다시 검색'];
+        $dirs = self::store('folders');
+        if (! array_filter($dirs, static fn ($d) => str_starts_with($real, rtrim($d, '/') . '/'))) {
+            return [null, '실제 위치가 등록 폴더 밖입니다: ' . self::win($real) . ' (등록 폴더: ' . implode(', ', array_map([self::class, 'win'], $dirs)) . ')'];
+        }
+        if (! in_array(strtolower(pathinfo($real, PATHINFO_EXTENSION)), self::VIDEO, true)) return [null, '영상 파일이 아닙니다: ' . self::win($real)];
+        return [$real, ''];
     }
 
     /** /mnt/t/a/b -> T:\a\b, as the user knows it */
@@ -851,11 +866,8 @@ class Avcode extends BaseController
     public function nfo()
     {
         $in = $this->request->getJSON(true) ?: [];
-        $file = self::drive((string) ($in['file'] ?? ''));
-        $inside = $file !== null && array_filter(self::store('folders'), static fn ($d) => str_starts_with($file, rtrim($d, '/') . '/'));
-        if (! $inside || ! is_file($file) || ! in_array(strtolower(pathinfo($file, PATHINFO_EXTENSION)), self::VIDEO, true)) {
-            return $this->response->setStatusCode(400)->setJSON(['error' => '등록 폴더 안의 영상 파일이 아닙니다.']);
-        }
+        [$file, $why] = self::videoIn((string) ($in['file'] ?? ''));
+        if ($file === null) return $this->response->setStatusCode(400)->setJSON(['error' => $why]);
         session_write_close();
         $nfo = self::nfoPath($file);
         [$doc, ] = self::nfoRead($nfo);
