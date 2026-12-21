@@ -46,15 +46,20 @@
     }
   });
 
-  /** Media of the post itself: a quoted post sits inside a div[role=link], so that is skipped. */
-  const inQuote = (el, art) => { const q = el.closest('div[role="link"]'); return q && art.contains(q); };
+  /**
+   * Media of the post itself: a quoted post sits inside a div[role=link], so that is skipped.
+   * X's page of December 2026 (1.16.3) has no data-testid and no <time> any more: the post is the first /status/ link
+   * of the article, pictures are the twimg /media/ images, the action bar is the group with the reply icon, and a
+   * clickable block inside the article carries data-href (taken as the quoted post; no sample of one was at hand).
+   */
+  const inQuote = (el, art) => { const q = el.closest('div[role="link"], [data-href]'); return q && q !== art && art.contains(q); };
   const readPost = (art) => {
     const t = art.querySelector('time');
-    const link = t && t.closest('a');
+    const link = (t && t.closest('a')) || [...art.querySelectorAll('a[href*="/status/"]')].find((a) => !inQuote(a, art) && STATUS.test(a.getAttribute('href') || ''));
     const m = link && STATUS.exec(link.getAttribute('href') || '');
     if (!m) return null;
     const images = [];
-    for (const img of art.querySelectorAll('[data-testid="tweetPhoto"] img')) {
+    for (const img of art.querySelectorAll('[data-testid="tweetPhoto"] img, img[src*="twimg.com/media/"]')) {
       if (inQuote(img, art)) continue;
       try {
         const u = new URL(img.src);
@@ -65,7 +70,7 @@
     }
     const video = [...art.querySelectorAll('[data-testid="videoPlayer"], video')].some((v) => !inQuote(v, art));
     if (!images.length && !video) return null;
-    const textEl = art.querySelector('[data-testid="tweetText"]');
+    const textEl = art.querySelector('[data-testid="tweetText"]') || [...art.querySelectorAll('[lang]')].find((e) => !inQuote(e, art));
     return { url: 'https://x.com/' + m[1] + '/status/' + m[2], handle: m[1], images, video,
              text: textEl && !inQuote(textEl, art) ? textEl.innerText.trim().slice(0, 2000) : '' };
   };
@@ -99,9 +104,9 @@
 
   /** Puts a SAVE button at the end of the action bar of every media post that lacks one. */
   const decorate = () => {
-    for (const art of document.querySelectorAll('article[data-testid="tweet"]')) {
-      if (art.querySelector('.mvcut-xsave')) continue;
-      const bar = [...art.querySelectorAll('[role="group"]')].find((g) => !inQuote(g, art) && g.querySelector('[data-testid="reply"], [data-testid="like"], [data-testid="unlike"]'));
+    for (const art of document.querySelectorAll('article')) {
+      if (art.querySelector('.mvcut-xsave') || art.parentElement.closest('article')) continue;
+      const bar = [...art.querySelectorAll('[role="group"]')].find((g) => !inQuote(g, art) && g.querySelector('[data-testid="reply"], [data-testid="like"], [data-testid="unlike"], use[href="#icon-reply"], use[href="#icon-heart"]'));
       if (!bar || !readPost(art)) continue;
       const btn = document.createElement('button');
       btn.type = 'button'; btn.className = 'mvcut-xsave'; btn.textContent = 'SAVE'; btn.title = 'MV Cut 라이브러리에 저장';
