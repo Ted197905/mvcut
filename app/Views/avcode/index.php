@@ -155,7 +155,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       <button class="btn secondary" type="button" data-crop="front">앞표지</button>
       <button class="btn secondary" type="button" data-crop="back">뒷표지</button>
       <button class="btn" type="button" id="avcSave">잘라서 다운로드</button>
-      <label class="avc-pick avc-st"><input type="checkbox" id="avcPoster"> NFO 저장할 때 자른 표지를 영상 옆에 "영상파일명-poster.jpg"로 저장</label>
+      <label class="avc-pick avc-st"><input type="checkbox" id="avcPoster"> NFO 저장할 때 자른 표지를 영상 옆에 "영상파일명-poster.jpg"로 저장 (분할 영상은 폴더에 poster.jpg)</label>
     </div>
     <div class="avc-cropwrap"><div class="avc-crop" id="avcCrop"><img id="avcImg" alt="" draggable="false"><div class="avc-sel" id="avcSel"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div></div>
   </div>
@@ -556,17 +556,24 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('nfoMatched').innerHTML = matched.length ? matched.map((a, k) => `<span class="nfo-actor"><img src="${esc(pic(a))}" alt="" loading="lazy"><b>${esc(a.name)}</b>` +
       `<small>${esc(a.name_ja || '')}</small>${a.src ? `<span class="tag${a.src === 'manual' ? ' on' : ''}">${srcTag(a, a.src)}</span>` : ''}${a.made ? '<span class="tag">새로 만듦</span>' : ''}<button type="button" data-drop="${k}" title="이번 NFO에서 빼기">×</button></span>`).join('')
       : '<span class="avc-st">매칭된 배우 없음 (avdbs, r18.dev에 출연 정보가 없음)</span>';
-    $('nfoFiles').innerHTML = vfiles.map((f, i) => `<div class="nfo-row" data-i="${i}"><div class="nfo-head"><b>${esc(f.show)}</b>` +
-      (f.split ? `<span class="tag on">분할 part ${f.part}</span>` : '') +
+    // a split work is one row: its parts share one NFO (folder name) and one poster.jpg
+    const groups = [];
+    vfiles.forEach((f, i) => {
+      const g = f.split && groups.find(x => x.f.split && x.f.nfo_show === f.nfo_show);
+      if (g) g.parts.push(f); else groups.push({ f, i, parts: [f] });
+    });
+    const tail = p => (p || '').split('\\').pop();
+    $('nfoFiles').innerHTML = groups.map(({ f, i, parts }) => `<div class="nfo-row" data-i="${i}"><div class="nfo-head">` +
+      (f.split ? `<b>${esc(f.show.slice(0, f.show.lastIndexOf('\\') + 1))}</b><span class="tag on">분할 ${parts.length}개</span>` : `<b>${esc(f.show)}</b>`) +
       `<span class="tag${f.nfo && !f.bad ? ' on' : ''}">${f.bad ? 'NFO 읽기 실패' : f.nfo ? 'NFO 있음' : 'NFO 없음'}</span>` +
-      (f.want ? `<button class="btn secondary" type="button" data-parts="${i}" title="${esc(f.want)}">part 이름으로 바꾸기</button>` : '') +
+      (parts.some(x => x.want) ? `<button class="btn secondary" type="button" data-parts="${i}">part 이름으로 바꾸기</button>` : '') +
       `<button class="btn" type="button" data-save="${i}"${f.bad || f.why ? ' disabled' : ''}>${f.nfo ? 'NFO 수정' : 'NFO 추가'}</button><span class="st">${esc(f.note || '')}</span></div>` +
+      (f.split ? `<div class="nfo-parts">` + parts.slice().sort((x, y) => x.part - y.part).map(x => `<div class="avc-st">part ${x.part}: ${esc(tail(x.show))}${x.want ? ` <span style="color:var(--blue)">-> ${esc(x.want)}</span>` : ''}</div>`).join('') + `</div>` : '') +
       (f.why ? `<div class="avc-st" style="margin-top:4px;color:var(--red)">${esc(f.why)}</div>` : '') +
-      (f.split && !f.why ? `<div class="avc-st" style="margin-top:4px">분할 영상: NFO는 폴더 이름(${esc((f.nfo_show || '').split('\\').pop())}), 포스터는 ${esc((f.poster_show || '').split('\\').pop())} 하나를 모든 파트가 같이 씁니다${f.want ? ` · Plex 이름 ${esc(f.want)}` : ''}</div>` : '') +
-      (f.nfo ? `<div class="avc-st" style="margin-top:4px">${esc(f.nfo_show || '')}</div>` +
+      (f.nfo ? `<div class="avc-st" style="margin-top:4px">${esc(f.nfo_show || '')}${f.split ? ' · 포스터 ' + esc(tail(f.poster_show)) : ''}</div>` +
         `<div class="nfo-info"><b>배우</b><span>${f.actors.length ? esc(f.actors.map(a => a.name + (a.thumb ? '' : ' (사진 없음)')).join(', ')) : '없음'}</span>` +
         (f.info || []).map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('') + `</div>`
-        : `<div class="avc-st" style="margin-top:4px">NFO 없음: "NFO 추가"를 누르면 ${esc((f.nfo_show || '').split('\\').pop())} 파일을 영상 옆에 만듭니다</div>`) + `</div>`).join('');
+        : f.why ? '' : `<div class="avc-st" style="margin-top:4px">NFO 없음: "NFO 추가"를 누르면 ${f.split ? `모든 파트가 같이 쓰는 ${esc(tail(f.nfo_show))}(폴더 이름)를 폴더에` : `${esc(tail(f.nfo_show))} 파일을 영상 옆에`} 만듭니다</div>`) + `</div>`).join('');
   }
   async function nfoStart(code, cast, jp, people) {
     $('nfoBox').hidden = false; matched = []; vfiles = []; paintNfo();
@@ -610,7 +617,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       const body = { file: f.file, fields: nfoFields() };
       if (matched.length) body.actors = matched.map(a => ({ name: a.name, thumb: a.thumb }));   // none matched: the actors in the file stay
       const j = await api(U.nfo, body);
-      f.actors = j.actors; f.info = j.info; f.nfo = true;
+      vfiles.filter(x => x === f || (f.split && x.nfo_show === f.nfo_show)).forEach(x => { x.actors = j.actors; x.info = j.info; x.nfo = true; });
       f.note = '저장됨' + (Object.keys(body.fields).length ? ' (항목 ' + Object.keys(body.fields).join(', ') + ')' : ' (배우만)');
       if ($('avcPoster').checked) {   // the cover as cut, beside the video
         const blob = await coverBlob();
