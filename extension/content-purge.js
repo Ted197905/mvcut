@@ -70,25 +70,39 @@
     ob.observe(document.documentElement, { childList: true, subtree: true });
   });
 
+  // X's page of December 2026 (1.16.4) dropped data-testid and <time>. Both forms are read: the post is the first
+  // /status/ link outside a quoted block ([data-href]), its time comes from the id (a snowflake), what stood in
+  // socialContext is the text above the name, a quote is a block with data-href, and a conversation shares one <li>.
+  const inQuote = (el, a) => { const q = el.closest('div[role="link"], [data-href]'); return !!q && q !== a && a.contains(q); };
+  const postLink = (a) => { const t = a.querySelector('time'); return (t && t.closest('a')) || [...a.querySelectorAll('a[href*="/status/"]')].find((x) => !inQuote(x, a) && STATUS.test(x.getAttribute('href') || '')); };
+  const idTime = (id) => Number((BigInt(id) >> 22n) + 1288834974657n);
+  const socialOf = (a) => (a.querySelector('[data-testid="socialContext"]') || {}).innerText || (a.innerText || '').slice(0, 160).split('@')[0];
+  const textOf = (a) => a.querySelector('[data-testid="tweetText"]') || [...a.querySelectorAll('[lang]')].find((e) => !inQuote(e, a));
+  const isQuote = (a) => a.querySelectorAll('[data-testid="User-Name"]').length > 1 || !!a.querySelector('[data-href*="/status/"]');
+  const cellOf = (a) => a.closest('[data-testid="cellInnerDiv"], li');
+  const sameTalk = (cell, pcell) => !!cell && !!pcell && (cell === pcell || cell.previousElementSibling === pcell);
+  const profileLink = () => document.querySelector('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="프로필"], nav a[aria-label="Profile"]');
+
   const viewer = () => {
-    const a = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+    const a = profileLink();
     const h = a && (a.getAttribute('href') || '').replace(/^\//, '');
     return /^[A-Za-z0-9_]{1,15}$/.test(h || '') ? h : '';
   };
 
   // one timeline article -> {el, id, handle, time, kind, pinned, text}; null for anything that is not a post
   const read = (a) => {
+    if (a.parentElement && a.parentElement.closest('article')) return null;
     const t = a.querySelector('time');
-    const link = t && t.closest('a');
+    const link = postLink(a);
     const m = link && STATUS.exec(link.getAttribute('href') || '');
     if (!m) return null;
-    const social = ((a.querySelector('[data-testid="socialContext"]') || {}).innerText || '');
+    const social = socialOf(a);
     const head = (a.innerText || '').slice(0, 400);
-    const textEl = a.querySelector('[data-testid="tweetText"]');
+    const textEl = textOf(a);
     const reply = /(?:Replying to|님에게 보내는 답글)/.test(head);
-    const quote = a.querySelectorAll('[data-testid="User-Name"]').length > 1;
+    const quote = isQuote(a);
     return {
-      el: a, id: m[2], handle: m[1], time: Date.parse(t.getAttribute('datetime')) / 1000,
+      el: a, id: m[2], handle: m[1], time: (t ? Date.parse(t.getAttribute('datetime')) : idTime(m[2])) / 1000,
       repost: /repost|재게시/i.test(social), pinned: /pinned|고정/i.test(social),
       kind: reply ? 'reply' : (quote ? 'quote' : 'post'),
       text: textEl ? textEl.innerText.slice(0, 200) : '',
@@ -111,7 +125,8 @@
     // fast: short waits only (user, 2026-11-24: delete quickly, rest when X stops taking deletions)
     r.el.scrollIntoView({ block: 'center' });
     await sleep(jitter(150, 300));
-    const caret = r.el.querySelector('button[data-testid="caret"]');
+    const caret = r.el.querySelector('button[data-testid="caret"]')
+      || [...r.el.querySelectorAll('button[aria-haspopup="menu"][aria-label="더 보기"], button[aria-haspopup="menu"][aria-label="More"]')].find((b) => !inQuote(b, r.el));
     if (!caret) throw new Error('메뉴 버튼 없음');
     caret.click();
     await waitFor('div[role="menu"] [role="menuitem"]', 8000);
@@ -125,14 +140,20 @@
       throw new Error('삭제 메뉴 없음 (메뉴: ' + menu.slice(0, 4).join(' / ') + ')');
     }
     item.click();
-    const ok = await waitFor('[data-testid="confirmationSheetConfirm"]', 8000);
+    // the confirm sheet: the old page's button by its id; on the new page the button of the newest dialog that says 삭제 (not seen
+    // while this was written: nothing was deleted to look at it)
+    const confirmBtn = () => document.querySelector('[data-testid="confirmationSheetConfirm"]')
+      || [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].reverse().find((b) => /^(삭제|삭제하기|Delete)$/.test((b.innerText || '').trim()));
+    let ok = null;
+    for (let i = 0; i < 40 && !(ok = confirmBtn()); i++) await sleep(200);
+    if (!ok) throw new Error('삭제 확인 버튼 없음');
     await sleep(jitter(100, 250));
     log('confirm ' + r.id + ': "' + (ok.innerText || '').trim().slice(0, 20) + '"');
     ok.click();
     // the article leaves the timeline; wait for it (or give it 4 s)
     for (let i = 0; i < 20 && document.contains(r.el); i++) await sleep(200);
     const gone = !document.contains(r.el);
-    const toast = (document.querySelector('[data-testid="toast"]') || {}).innerText || '';
+    const toast = (document.querySelector('[data-testid="toast"], [role="status"], [role="alert"]') || {}).innerText || '';
     log('result ' + r.id + ': ' + (gone ? 'gone' : 'still on screen') + (toast ? ' toast="' + toast.slice(0, 60) + '"' : ''));
     return gone;
   };
@@ -219,15 +240,15 @@
 
   try {
     // a search with nothing in it shows no article at all
-    const first = await waitFor('article[data-testid="tweet"]', 30000).then(() => true, () => false);   // a timeout is "empty", not an error
+    const first = await waitFor('article', 30000).then(() => true, () => false);   // a timeout is "empty", not an error
     await sleep(1000);
     const v = viewer();
     if (!v) throw new Error('X에 로그인되어 있지 않습니다');
     if (v.toLowerCase() !== me) throw new Error('로그인 계정(@' + v + ')이 감시 계정(@' + job.handle + ')과 다릅니다');
     say((job.resume ? '이어서 ' : '') + (job.mode === 'scan' ? '대상 세는 중' : '삭제 중') + ' ...');
-    const column = (document.querySelector('[data-testid="primaryColumn"]') || {}).innerText || '';
+    const column = (document.querySelector('[data-testid="primaryColumn"], main') || {}).innerText || '';
     const notice = (column.match(/결과가? 없[^\n]*|No results[^\n]*|다시 시도[^\n]*|Something went wrong[^\n]*|문제가 발생[^\n]*/) || [''])[0];
-    log('page ready: articles=' + document.querySelectorAll('article[data-testid="tweet"]').length + ' viewer=@' + v + (notice ? ' notice="' + notice.slice(0, 40) + '"' : ''));
+    log('page ready: articles=' + document.querySelectorAll('article').length + ' viewer=@' + v + (notice ? ' notice="' + notice.slice(0, 40) + '"' : ''));
     report({ found, deleted, failed, done: false, start: true });   // the server gets the start of every run at once
     if (!first) {
       // empty: when posts were handled already the page is the "deleted first page" case -> page by until:; a fresh run
@@ -242,7 +263,7 @@
     }
 
     while (!stopped && idle < 10) {
-      const arts = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+      const arts = Array.from(document.querySelectorAll('article'));
       let acted = false, fresh = 0, prev = null;
       for (const a of arts) {
         const r = read(a);
@@ -254,8 +275,7 @@
         if (!done.has(r.id) && !seen.has(r.id + ':mine')) { seen.add(r.id + ':mine'); mine++; }
         // in a conversation the post right above (someone else's) is the parent: this one is a reply
         if (r.kind === 'post' && before && before.handle.toLowerCase() !== me) {
-          const cell = a.closest('[data-testid="cellInnerDiv"]'), pcell = before.el.closest('[data-testid="cellInnerDiv"]');
-          if (cell && pcell && cell.previousElementSibling === pcell) r.kind = 'reply';
+          if (sameTalk(cellOf(a), cellOf(before.el))) r.kind = 'reply';
         }
         // 댓글 정리 (filter:replies) deletes replies only; 게시물 정리 (-filter:replies) deletes posts and quotes. Reposts are
         // left alone in both (skipped above: X does not undo old reposts reliably) (user, 2026-11-24)

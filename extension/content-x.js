@@ -42,56 +42,46 @@
     }
   };
 
-  // The composer is a rich editor that only takes text through events it handles itself;
-  // a paste event is one of them (and, unlike the /intent URL, the text then survives the
-  // caption / content-warning sub-screens).
+  // X's composer of December 2026 (1.16.4): plain <textarea> boxes in the dialog (React: the value goes in through the
+  // native setter and an input event), buttons known by their labels, a calendar and a time field for the schedule.
+  // The composer before it (a rich editor with data-testid everywhere) is no longer handled.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const BOXES = 'div[role="dialog"] div[data-testid^="tweetTextarea_"][contenteditable="true"]';
+  const BOXES = 'div[role="dialog"] textarea';
+  const setVal = (el, v) => {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
   const fillText = async (text, box) => {
     if (!text) return;
-    box = box || await waitFor('div[role="dialog"] div[data-testid="tweetTextarea_0"][contenteditable="true"]');
+    box = box || await waitFor(BOXES);
     box.focus();
-    const dt = new DataTransfer();
-    dt.setData('text/plain', text);
-    box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-    await new Promise((r) => setTimeout(r, 400));
-    if (!box.innerText.trim()) document.execCommand('insertText', false, text);
-    if (!box.innerText.trim()) throw new Error('글을 넣지 못했습니다: ' + text.slice(0, 20));
+    setVal(box, text);
+    await sleep(400);
+    if (!box.value.trim()) throw new Error('글을 넣지 못했습니다: ' + text.slice(0, 20));
   };
-
-  // "게시물 추가" needs the whole pointer sequence: a bare click() empties the composer instead of adding a post box (seen 2026-11-26)
-  const press = (el) => {
-    const r = el.getBoundingClientRect();
-    const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2,
-                button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true };
-    el.dispatchEvent(new PointerEvent('pointerdown', o));
-    el.dispatchEvent(new MouseEvent('mousedown', o));
-    el.focus();
-    el.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 }));
-    el.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
-    el.dispatchEvent(new MouseEvent('click', { ...o, buttons: 0 }));
-  };
+  const byLabel = (...labels) => labels.map((l) => 'div[role="dialog"] button[aria-label="' + l + '"]').join(', ');
+  const byText = (root, re) => Array.from(root.querySelectorAll('button')).find((x) => re.test((x.innerText || '').trim()));
   // waits while X uploads the files (the button stays disabled meanwhile)
-  const enabled = async (sel, ms) => {
+  const enabled = async (find, ms) => {
     const until = Date.now() + ms;
     for (;;) {
-      const el = document.querySelector(sel);
+      const el = typeof find === 'string' ? document.querySelector(find) : find();
       if (el && el.getAttribute('aria-disabled') !== 'true' && !el.disabled) return el;
       if (Date.now() > until) throw new Error('버튼이 눌리지 않습니다 (파일 올리는 중일 수 있음)');
       await sleep(400);
     }
   };
-  // X puts the new box right under the FIRST post however the others are focused from a script (seen 2026-11-26: C1, C2, then C3
-  // landed between them), so the thread is built from its last post up; the new box is the empty one, wherever it is, and the
-  // order is checked at the end (checkOrder) before anything is scheduled.
+  // "다른 게시물 추가" puts an empty box at the end; the order is checked again (checkOrder) before anything is scheduled
   const addPost = async (text) => {
     const before = document.querySelectorAll(BOXES).length;
-    press(await enabled('div[role="dialog"] [data-testid="addButton"]', 180000));
+    (await enabled(byLabel('다른 게시물 추가', 'Add another post', 'Add post'), 180000)).click();
     const until = Date.now() + 8000;
     let box = null;
     while (!box) {
       const all = Array.from(document.querySelectorAll(BOXES));
-      if (all.length > before) box = all.find((b) => !b.innerText.trim());
+      if (all.length > before) box = all.find((x) => !x.value.trim());
       if (!box && Date.now() > until) throw new Error('답글 칸이 추가되지 않았습니다');
       if (!box) await sleep(200);
     }
@@ -101,46 +91,47 @@
   };
   const norm = (t) => String(t).replace(/\s+/g, '').slice(0, 18);
   const checkOrder = (texts) => {
-    const got = Array.from(document.querySelectorAll(BOXES)).map((b) => norm(b.innerText));
+    const got = Array.from(document.querySelectorAll(BOXES)).map((x) => norm(x.value));
     if (got.length !== texts.length || texts.some((t, i) => norm(t) !== got[i])) throw new Error('타래 순서가 맞지 않습니다. 작성창을 확인하세요 (예약하지 않았습니다).');
   };
 
-  // the composer's schedule screen: native selects (SELECTOR_1..6 = month, day, year, hour, minute, am/pm) driven by React
+  // the schedule screen (its own dialog over the composer): the day is a button named "2026년 12월 25일 목요일", the time a time field.
+  // Its "예약하기" is not pressed here.
+  const schedBox = () => { const t = document.querySelector('div[role="dialog"] input[type="time"]'); return t && t.closest('div[role="dialog"]'); };
   const setSchedule = async (at) => {
     const d = new Date(at * 1000);   // shown in this browser's time zone, as X's own screen does
-    (await waitFor('div[role="dialog"] [data-testid="scheduleOption"]')).click();
-    await waitFor('[data-testid="scheduledConfirmationPrimaryAction"]');
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    const pick = async (labelText, v) => {
-      const sel = Array.from(document.querySelectorAll('select')).find((s) => {
-        const l = s.getAttribute('aria-labelledby');
-        return l && (document.getElementById(l) || {}).textContent === labelText;
-      });
-      if (!sel) throw new Error(labelText + ' 선택 칸이 없습니다');
-      setter.call(sel, String(v));
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 150));
-      if (sel.value !== String(v)) throw new Error(labelText + ' 값을 넣지 못했습니다');
-    };
-    const h = d.getHours();
-    await pick('년', d.getFullYear());
-    await pick('월', d.getMonth() + 1);
-    await pick('일', d.getDate());
-    await pick('시', h % 12 || 12);
-    await pick('분', d.getMinutes());
-    await pick('AM/PM', h < 12 ? 'am' : 'pm');
-    document.querySelector('[data-testid="scheduledConfirmationPrimaryAction"]').click();
-    await new Promise((r) => setTimeout(r, 800));
-    const btn = document.querySelector('div[role="dialog"] [data-testid="tweetButton"]');
-    if (!btn || !/예약|Schedule/i.test(btn.innerText)) throw new Error('예약 화면을 닫지 못했습니다');
+    (await waitFor(byLabel('예약 게시물', 'Schedule post', 'Schedule'))).click();
+    await waitFor('div[role="dialog"] input[type="time"]');
+    await sleep(500);
+    const want = d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
+    const dayBtn = () => Array.from(schedBox().querySelectorAll('button')).find((x) => (x.getAttribute('aria-label') || '').startsWith(want + ' ') && !x.disabled);
+    for (let i = 0; i < 14 && !dayBtn(); i++) {
+      const next = schedBox().querySelector('button[aria-label="다음 달"], button[aria-label="Next month"]');
+      if (!next) break;
+      next.click();
+      await sleep(450);
+    }
+    const day = dayBtn();
+    if (!day) throw new Error(want + ' 날짜 칸이 없습니다');
+    day.click();
+    await sleep(400);
+    const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    const time = schedBox().querySelector('input[type="time"]');
+    time.focus();
+    setVal(time, hm);
+    await sleep(300);
+    time.blur();
+    await sleep(500);
+    if (schedBox().querySelector('input[type="time"]').value !== hm) throw new Error('시각 값을 넣지 못했습니다');
   };
+  const composerOpen = () => !!document.querySelector(BOXES);
 
   try {
     await fillText(job.text);
     const files = job.files || [{ url: job.url, filename: job.filename, mime: job.mime }];
     if (files.length) {
       // the compose modal, not the inline composer behind it
-      const input = await waitFor('div[role="dialog"] input[data-testid="fileInput"]');
+      const input = await waitFor('div[role="dialog"] input[type="file"]');
       const blobs = await Promise.all(files.map(load));
       const dt = new DataTransfer();
       files.forEach((f, i) => dt.items.add(new File([blobs[i]], f.filename, { type: f.mime })));
@@ -150,7 +141,7 @@
     const parts = Array.isArray(job.parts) ? job.parts : [];
     if (parts.length) {
       await sleep(700);
-      for (let i = parts.length - 1; i >= 0; i--) await addPost(parts[i]);
+      for (const part of parts) await addPost(part);
       checkOrder([job.text, ...parts]);
     }
     let scheduled = false;
@@ -160,7 +151,7 @@
       try {
         await setSchedule(job.at);
         scheduled = true;
-        job.note = '예약 시각을 ' + job.note.replace(/^예약 시각 /, '').replace(/로 지정하고 예약하세요.*$/, '') + '로 맞춰 두었습니다. 확인 후 "예약하기"를 누르세요.';
+        job.note = '예약 시각을 ' + job.note.replace(/^예약 시각 /, '').replace(/로 지정하고 예약하세요.*$/, '') + '로 맞춰 두었습니다. 날짜와 시각을 확인하고 "예약하기"를 누르세요.';
       } catch (e) {
         toast('예약 시각을 자동으로 넣지 못했습니다: ' + e.message, true);
       }
@@ -175,22 +166,24 @@
       const until = Date.now() + 5 * 60 * 1000;
       const watch = setInterval(() => {
         if (!el.isConnected) return clearInterval(watch);
-        if (Date.now() > until || !document.querySelector('div[role="dialog"] [data-testid="tweetTextarea_0"]')) { el.remove(); clearInterval(watch); }
+        if (Date.now() > until || !composerOpen()) { el.remove(); clearInterval(watch); }
       }, 1000);
       document.body.appendChild(el);
     }
     const what = '본문' + (parts.length ? ', 답글 ' + parts.length + '개' : '') + (files.length ? ', 파일 ' + files.length + '개' : '');
     if (job.submit && scheduled) {
-      // the last step too: only with the schedule time set (the button then reads "예약하기", never "게시하기")
-      const sel = 'div[role="dialog"] [data-testid="tweetButton"]';
-      const btn = await enabled(sel, 300000);
-      if (!/예약|Schedule/i.test(btn.innerText)) throw new Error('예약 버튼이 아닙니다: 누르지 않았습니다');
+      // the last step too: only with the schedule time set. The schedule screen's own "예약하기" first; if the composer
+      // then still stands with a button that says 예약, that one as well (never one that says 게시).
       if (parts.length) checkOrder([job.text, ...parts]);
       await sleep(900 + Math.random() * 900);
-      btn.click();
+      (await enabled(() => schedBox() && byText(schedBox(), /^(예약하기|Schedule)$/), 300000)).click();
       const until = Date.now() + 30000;
-      while (document.querySelector('div[role="dialog"] [data-testid="tweetTextarea_0"]')) {
+      let again = false;
+      while (composerOpen()) {
         if (Date.now() > until) throw new Error('"예약하기"를 눌렀지만 작성창이 닫히지 않았습니다. 화면을 확인하세요.');
+        const box = document.querySelector(BOXES).closest('div[role="dialog"]');
+        const btn = !schedBox() && !again && Date.now() > until - 26000 && byText(box, /^(예약하기|모두 예약하기|Schedule|Schedule all)$/);
+        if (btn && !btn.disabled) { again = true; btn.click(); }
         await sleep(400);
       }
       toast(what + '를 예약했습니다. 이 탭은 곧 닫힙니다.');

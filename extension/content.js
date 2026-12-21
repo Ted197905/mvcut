@@ -47,7 +47,11 @@
   // recognized by the button pressed: post/schedule button, delete confirmation, or opening the list.
   const askSched = () => window.postMessage({ __mvx: 'sched-refresh' }, location.origin);
   document.addEventListener('click', (e) => {
-    const b = e.target && e.target.closest && e.target.closest('[data-testid="tweetButton"], [data-testid="tweetButtonInline"], [data-testid="confirmationSheetConfirm"], [data-testid="scheduledConfirmationPrimaryAction"]');
+    let b = e.target && e.target.closest && e.target.closest('[data-testid="tweetButton"], [data-testid="tweetButtonInline"], [data-testid="confirmationSheetConfirm"], [data-testid="scheduledConfirmationPrimaryAction"]');
+    if (!b) {   // the new page: the button is known by what it says
+      const btn = e.target && e.target.closest && e.target.closest('button');
+      if (btn && /^(게시|게시하기|모두 게시하기|예약하기|삭제|삭제하기|Post|Post all|Schedule|Delete)$/.test((btn.innerText || '').trim())) b = btn;
+    }
     if (!b) return;
     setTimeout(askSched, 2500);
     setTimeout(askSched, 7000);
@@ -69,19 +73,33 @@
     live(() => chrome.runtime.sendMessage({ type: 'scheduled', items: items.slice(0, 100), viewer: v, qid }).catch(() => {}));
   }
 
+  // X's page of December 2026 (1.16.4) dropped data-testid and <time>. Both forms are read: the post is the first
+  // /status/ link outside a quoted block ([data-href]), its time comes from the id (a snowflake), what stood in
+  // socialContext is the text above the name, a quote is a block with data-href, and a conversation shares one <li>.
+  const inQuote = (el, a) => { const q = el.closest('div[role="link"], [data-href]'); return !!q && q !== a && a.contains(q); };
+  const postLink = (a) => { const t = a.querySelector('time'); return (t && t.closest('a')) || [...a.querySelectorAll('a[href*="/status/"]')].find((x) => !inQuote(x, a) && STATUS.test(x.getAttribute('href') || '')); };
+  const idTime = (id) => Number((BigInt(id) >> 22n) + 1288834974657n);
+  const socialOf = (a) => (a.querySelector('[data-testid="socialContext"]') || {}).innerText || (a.innerText || '').slice(0, 160).split('@')[0];
+  const textOf = (a) => a.querySelector('[data-testid="tweetText"]') || [...a.querySelectorAll('[lang]')].find((e) => !inQuote(e, a));
+  const isQuote = (a) => a.querySelectorAll('[data-testid="User-Name"]').length > 1 || !!a.querySelector('[data-href*="/status/"]');
+  const cellOf = (a) => a.closest('[data-testid="cellInnerDiv"], li');
+  const sameTalk = (cell, pcell) => !!cell && !!pcell && (cell === pcell || cell.previousElementSibling === pcell);
+  const profileLink = () => document.querySelector('[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="프로필"], nav a[aria-label="Profile"]');
+
   function viewerHandle() {
-    const a = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+    const a = profileLink();
     const h = a && (a.getAttribute('href') || '').replace(/^\//, '');
     return /^[A-Za-z0-9_]{1,15}$/.test(h || '') ? h : '';
   }
 
   function readArticle(a) {
+    if (a.parentElement && a.parentElement.closest('article')) return null;
     const t = a.querySelector('time');
-    const link = t && t.closest('a');
+    const link = postLink(a);
     const m = link && STATUS.exec(link.getAttribute('href') || '');
     if (!m) return null;
-    const social = (a.querySelector('[data-testid="socialContext"]') || {}).innerText || '';
-    const textEl = a.querySelector('[data-testid="tweetText"]');
+    const social = socialOf(a);
+    const textEl = textOf(a);
     const head = (a.innerText || '').slice(0, 400);
     let replyTo = '';
     const rep = /(?:Replying to|님에게 보내는 답글)/.test(head);
@@ -90,9 +108,9 @@
       if (r) replyTo = r[1];
     }
     return {
-      el: a, id: m[2], handle: m[1], time: t.getAttribute('datetime'),
+      el: a, id: m[2], handle: m[1], time: t ? t.getAttribute('datetime') : new Date(idTime(m[2])).toISOString(),
       repostedBy: /repost|재게시/i.test(social),
-      quote: a.querySelectorAll('[data-testid="User-Name"]').length > 1,
+      quote: isQuote(a),
       reply: rep, reply_to: replyTo,
       text: textEl ? textEl.innerText.slice(0, 300) : ''
     };
@@ -106,7 +124,7 @@
     if (!handle) return;
     const me = handle.toLowerCase();
     const threadPage = /\/with_replies|\/status\//.test(location.pathname);
-    const arts = [...document.querySelectorAll('article[data-testid="tweet"]')];
+    const arts = [...document.querySelectorAll('article')];
     const out = [];
     let prev = null;
     for (const a of arts) {
@@ -119,9 +137,7 @@
         if (r.reply) kind = 'reply';
         else if (threadPage && prev && prev.handle.toLowerCase() !== me) {
           // in a conversation the post right above is the parent
-          const cell = a.closest('[data-testid="cellInnerDiv"]');
-          const pcell = prev.el.closest('[data-testid="cellInnerDiv"]');
-          if (cell && pcell && cell.previousElementSibling === pcell) { kind = 'reply'; replyTo = prev.handle; }
+          if (sameTalk(cellOf(a), cellOf(prev.el))) { kind = 'reply'; replyTo = prev.handle; }
         }
         out.push({ id: r.id, handle: r.handle, time: r.time, kind, text: r.text, reply_to: replyTo });
       }
@@ -130,7 +146,7 @@
     if (out.length) queue(out, 'dom');
 
     // "Your post was sent  View" toast right after posting
-    const toast = document.querySelector('[data-testid="toast"] a[href*="/status/"]');
+    const toast = document.querySelector('[data-testid="toast"] a[href*="/status/"], [role="status"] a[href*="/status/"], [role="alert"] a[href*="/status/"]');
     if (toast) {
       const m = STATUS.exec(new URL(toast.href).pathname);
       if (m && m[1].toLowerCase() === me) {
