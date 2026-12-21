@@ -248,7 +248,7 @@ class Avcode extends BaseController
 
     /**
      * POST /avcode/poster multipart {path, file} - the cover as cut in the editor goes beside the video as
-     * <video name>-poster.jpg (the name Plex reads when a folder holds several videos). Only in a registered folder.
+     * <video name>-poster.jpg (the name Plex reads when a folder holds several videos), poster.jpg for a split work. Only in a registered folder.
      */
     public function poster()
     {
@@ -256,7 +256,9 @@ class Avcode extends BaseController
         if ($file === null) return $this->response->setStatusCode(400)->setJSON(['error' => $why]);
         $f = $this->request->getFile('file');
         if (! $f || ! $f->isValid() || $f->getMimeType() !== 'image/jpeg') return $this->response->setStatusCode(400)->setJSON(['error' => 'JPEG 이미지가 필요합니다.']);
-        $dst = preg_replace('/\.[^.\/]+$/', '', $file) . '-poster.jpg';
+        $t = self::target($file);
+        if ($t['why'] !== '') return $this->response->setStatusCode(400)->setJSON(['error' => $t['why']]);
+        $dst = $t['poster'];
         if (! @copy($f->getTempName(), $dst)) return $this->response->setStatusCode(500)->setJSON(['error' => '포스터를 쓸 수 없습니다: ' . self::win($dst)]);
         return $this->response->setJSON(['ok' => true, 'poster' => self::win($dst)]);
     }
@@ -470,6 +472,50 @@ class Avcode extends BaseController
         return [$real, ''];
     }
 
+    /**
+     * A split work: the video's folder holds 2+ parts of its code ("-part1", "_2", "-B" ...), each part once and no whole
+     * file beside them -> [code, [path => part]], else null.
+     */
+    private static function parts(string $video): ?array
+    {
+        $k = self::nameCode(pathinfo($video, PATHINFO_FILENAME));
+        if ($k === null) return null;
+        $dir = dirname($video);
+        $mine = [];
+        foreach (scandir($dir) ?: [] as $n) {
+            if (! in_array(strtolower(pathinfo($n, PATHINFO_EXTENSION)), self::VIDEO, true) || ! is_file($dir . '/' . $n)) continue;
+            $c = self::nameCode(pathinfo($n, PATHINFO_FILENAME));
+            if ($c !== null && $c[0] === $k[0]) $mine[$dir . '/' . $n] = $c[1];
+        }
+        if (count($mine) < 2 || in_array('', $mine, true) || count(array_unique($mine)) !== count($mine)) return null;
+        return [$k[0], $mine];
+    }
+
+    /** "2" -> 2, "B" -> 2 */
+    private static function partNo(string $p): int
+    {
+        return ctype_digit($p) ? (int) $p : ord(strtoupper($p)) - 64;
+    }
+
+    /**
+     * Where a video's NFO and poster go. One file: <video>.nfo, <video>-poster.jpg. A split work (Plex "-part1", "-part2"):
+     * one NFO named after the folder and poster.jpg, so only when the folder holds that work alone ('why' says otherwise).
+     */
+    private static function target(string $video): array
+    {
+        $pp = self::parts($video);
+        if ($pp === null) return ['nfo' => self::nfoPath($video), 'poster' => preg_replace('/\.[^.\/]+$/', '', $video) . '-poster.jpg', 'split' => false, 'part' => null, 'want' => '', 'why' => ''];
+        $dir = dirname($video);
+        $no = self::partNo($pp[1][$video] ?? '');
+        $why = '';
+        foreach (scandir($dir) ?: [] as $n) {
+            if (! in_array(strtolower(pathinfo($n, PATHINFO_EXTENSION)), self::VIDEO, true) || isset($pp[1][$dir . '/' . $n])) continue;
+            $why = '폴더에 다른 영상(' . $n . ')도 있어 폴더 이름 NFO / poster.jpg를 쓸 수 없습니다. ' . $pp[0] . ' 파트만 있는 폴더로 옮기세요';
+            break;
+        }
+        return ['nfo' => $dir . '/' . basename($dir) . '.nfo', 'poster' => $dir . '/poster.jpg', 'split' => true, 'part' => $no, 'want' => $pp[0] . '-part' . $no, 'why' => $why];
+    }
+
     /** /mnt/t/a/b -> T:\a\b, as the user knows it */
     private static function win(string $p): string
     {
@@ -576,10 +622,12 @@ class Avcode extends BaseController
         $out = [];
         foreach ($ix['files'] as $path) {
             if (! preg_match($re, basename($path))) continue;
-            $nfo = self::nfoPath($path);
+            $t = self::target($path);
+            $nfo = $t['nfo'];
             [$doc, $actors] = self::nfoRead($nfo);
             $info = self::nfoInfo($nfo);
-            $out[] = ['file' => $path, 'show' => self::win($path), 'nfo' => is_file($nfo), 'nfo_show' => self::win($nfo), 'bad' => $doc === null, 'gone' => ! is_file($path), 'actors' => $actors, 'info' => $info];
+            $out[] = ['file' => $path, 'show' => self::win($path), 'nfo' => is_file($nfo), 'nfo_show' => self::win($nfo), 'bad' => $doc === null, 'gone' => ! is_file($path), 'actors' => $actors, 'info' => $info,
+                      'split' => $t['split'], 'part' => $t['part'], 'want' => $t['want'] !== '' && pathinfo($path, PATHINFO_FILENAME) !== $t['want'] ? $t['want'] : '', 'why' => $t['why'], 'poster_show' => self::win($t['poster'])];
             if (count($out) >= 30) break;
         }
         return $this->response->setJSON(['code' => $code, 'files' => $out, 'videos' => count($ix['files']), 'built' => date('m-d H:i', $ix['built']), 'folders' => count(self::store('folders'))]);
@@ -869,7 +917,9 @@ class Avcode extends BaseController
         [$file, $why] = self::videoIn((string) ($in['file'] ?? ''));
         if ($file === null) return $this->response->setStatusCode(400)->setJSON(['error' => $why]);
         session_write_close();
-        $nfo = self::nfoPath($file);
+        $t = self::target($file);
+        if ($t['why'] !== '') return $this->response->setStatusCode(400)->setJSON(['error' => $t['why']]);
+        $nfo = $t['nfo'];
         [$doc, ] = self::nfoRead($nfo);
         if ($doc === null) return $this->response->setStatusCode(409)->setJSON(['error' => '기존 NFO를 읽을 수 없어(XML 아님) 그대로 두었습니다.']);
         $withActors = is_array($in['actors'] ?? null);   // absent: the actors in the file stay
@@ -1030,6 +1080,46 @@ class Avcode extends BaseController
         if (! @rename($f, $to)) return $this->response->setStatusCode(500)->setJSON(['error' => '이름 변경 실패 (사용 중이거나 권한 없음)']);
         db_connect()->table('av_files')->where('path', $f)->update(['path' => $to]);
         return $this->response->setJSON(['show' => self::win($to)]);
+    }
+
+    /**
+     * POST /avcode/parts {file} - every part of the video's split work in its folder gets Plex's name "<CODE>-part<N>.<ext>";
+     * files beside a part with the same name and more after it ("x.ko.srt", "x.nfo") go along. Nothing is renamed when a
+     * new name is taken or two parts would get the same number.
+     */
+    public function partsRename()
+    {
+        session_write_close();
+        [$file, $why] = self::videoIn((string) (($this->request->getJSON(true) ?: [])['file'] ?? ''));
+        if ($file === null) return $this->response->setStatusCode(400)->setJSON(['error' => $why]);
+        $pp = self::parts($file);
+        if ($pp === null) return $this->response->setStatusCode(400)->setJSON(['error' => '분할 영상이 아닙니다 (같은 폴더에 같은 품번의 파트 2개 이상)']);
+        $dir = dirname($file);
+        $plan = $nos = [];
+        foreach ($pp[1] as $p => $part) {
+            $no = self::partNo($part);
+            if (isset($nos[$no])) return $this->response->setStatusCode(400)->setJSON(['error' => '파트 번호가 겹칩니다: ' . basename($nos[$no]) . ', ' . basename($p)]);
+            $nos[$no] = $p;
+            $to = $dir . '/' . $pp[0] . '-part' . $no . '.' . pathinfo($p, PATHINFO_EXTENSION);
+            if ($to === $p) continue;
+            if (file_exists($to) && strcasecmp($to, $p) !== 0) return $this->response->setStatusCode(400)->setJSON(['error' => '같은 이름의 파일이 이미 있습니다: ' . self::win($to)]);
+            $plan[$p] = $to;
+        }
+        $names = scandir($dir) ?: [];
+        $done = [];
+        foreach ($plan as $from => $to) {
+            if (! @rename($from, $to)) return $this->response->setStatusCode(500)->setJSON(['error' => '이름 변경 실패 (사용 중이거나 권한 없음): ' . self::win($from), 'done' => $done]);
+            db_connect()->table('av_files')->where('path', $from)->update(['path' => $to]);
+            $done[] = basename($from) . ' -> ' . basename($to);
+            $old = pathinfo($from, PATHINFO_FILENAME) . '.';
+            $new = pathinfo($to, PATHINFO_FILENAME) . '.';
+            foreach ($names as $n) {
+                if (! str_starts_with($n, $old) || $dir . '/' . $n === $from || in_array(strtolower(pathinfo($n, PATHINFO_EXTENSION)), self::VIDEO, true)) continue;
+                $dst = $dir . '/' . $new . substr($n, strlen($old));
+                if (! file_exists($dst) && @rename($dir . '/' . $n, $dst)) $done[] = $n . ' -> ' . basename($dst);
+            }
+        }
+        return $this->response->setJSON(['ok' => true, 'done' => $done]);
     }
 
     /**

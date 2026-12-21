@@ -247,6 +247,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('actors/img/(:num)/(manual|avdbs|dmm)', 'Avcode::actorSrc/$1/$2');
         $routes->post('actors/image/(:num)', 'Avcode::actorImage/$1');
         $routes->post('nfo', 'Avcode::nfo');
+        $routes->post('parts', 'Avcode::partsRename');
         $routes->post('translate', 'Avcode::translate');
     });
 

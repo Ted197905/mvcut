@@ -539,7 +539,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 
 
   // ---- NFO: the searched code's videos (looked up in the registered folders) get the matched actors of the server's list
-  const U = { files: '<?= site_url('avcode/files') ?>', match: '<?= site_url('avcode/actors/match') ?>', nfo: '<?= site_url('avcode/nfo') ?>',
+  const U = { files: '<?= site_url('avcode/files') ?>', match: '<?= site_url('avcode/actors/match') ?>', nfo: '<?= site_url('avcode/nfo') ?>', parts: '<?= site_url('avcode/parts') ?>',
               folders: '<?= site_url('avcode/folders') ?>', actors: '<?= site_url('avcode/actors') ?>', save: '<?= site_url('avcode/actors/save') ?>', image: '<?= site_url('avcode/actors/image') ?>' };
   const api = async (url, body) => {
     const r = await fetch(url, body === undefined ? { headers: hdr() } : { method: 'POST', headers: hdr(), body: JSON.stringify(body) });
@@ -557,8 +557,12 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       `<small>${esc(a.name_ja || '')}</small>${a.src ? `<span class="tag${a.src === 'manual' ? ' on' : ''}">${srcTag(a, a.src)}</span>` : ''}${a.made ? '<span class="tag">새로 만듦</span>' : ''}<button type="button" data-drop="${k}" title="이번 NFO에서 빼기">×</button></span>`).join('')
       : '<span class="avc-st">매칭된 배우 없음 (avdbs, r18.dev에 출연 정보가 없음)</span>';
     $('nfoFiles').innerHTML = vfiles.map((f, i) => `<div class="nfo-row" data-i="${i}"><div class="nfo-head"><b>${esc(f.show)}</b>` +
+      (f.split ? `<span class="tag on">분할 part ${f.part}</span>` : '') +
       `<span class="tag${f.nfo && !f.bad ? ' on' : ''}">${f.bad ? 'NFO 읽기 실패' : f.nfo ? 'NFO 있음' : 'NFO 없음'}</span>` +
-      `<button class="btn" type="button" data-save="${i}"${f.bad ? ' disabled' : ''}>${f.nfo ? 'NFO 수정' : 'NFO 추가'}</button><span class="st">${esc(f.note || '')}</span></div>` +
+      (f.want ? `<button class="btn secondary" type="button" data-parts="${i}" title="${esc(f.want)}">part 이름으로 바꾸기</button>` : '') +
+      `<button class="btn" type="button" data-save="${i}"${f.bad || f.why ? ' disabled' : ''}>${f.nfo ? 'NFO 수정' : 'NFO 추가'}</button><span class="st">${esc(f.note || '')}</span></div>` +
+      (f.why ? `<div class="avc-st" style="margin-top:4px;color:var(--red)">${esc(f.why)}</div>` : '') +
+      (f.split && !f.why ? `<div class="avc-st" style="margin-top:4px">분할 영상: NFO는 폴더 이름(${esc((f.nfo_show || '').split('\\').pop())}), 포스터는 ${esc((f.poster_show || '').split('\\').pop())} 하나를 모든 파트가 같이 씁니다${f.want ? ` · Plex 이름 ${esc(f.want)}` : ''}</div>` : '') +
       (f.nfo ? `<div class="avc-st" style="margin-top:4px">${esc(f.nfo_show || '')}</div>` +
         `<div class="nfo-info"><b>배우</b><span>${f.actors.length ? esc(f.actors.map(a => a.name + (a.thumb ? '' : ' (사진 없음)')).join(', ')) : '없음'}</span>` +
         (f.info || []).map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('') + `</div>`
@@ -590,8 +594,15 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('nfoRe').disabled = false;
   });
   $('nfoBox').addEventListener('click', async ev => {
-    const d = ev.target.closest('[data-drop]'), b = ev.target.closest('[data-save]');
+    const d = ev.target.closest('[data-drop]'), b = ev.target.closest('[data-save]'), pr = ev.target.closest('[data-parts]');
     if (d) { matched.splice(+d.dataset.drop, 1); paintNfo(); return; }
+    if (pr) {   // all parts in that folder -> <CODE>-part<N>, then the folders are read again
+      const f = vfiles[+pr.dataset.parts];
+      f.note = '이름 바꾸는 중...'; paintNfo();
+      try { const j = await api(U.parts, { file: f.file }); alert('바뀐 이름\n' + (j.done.join('\n') || '없음')); $('nfoRe').click(); }
+      catch (e) { f.note = '이름 변경 실패: ' + e.message; paintNfo(); }
+      return;
+    }
     if (!b) return;
     const f = vfiles[+b.dataset.save];
     f.note = '저장 중...'; paintNfo();
