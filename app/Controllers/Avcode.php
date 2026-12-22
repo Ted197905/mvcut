@@ -1173,6 +1173,8 @@ class Avcode extends BaseController
             $codes[$f['code']]['files'][] = ['show' => self::win($f['path']), 'size' => (int) $f['size'], 'part' => $f['part']];
         }
         uksort($codes, 'strnatcasecmp');
+        foreach ($codes as &$c) usort($c['files'], static fn ($a, $b) => strnatcasecmp(basename(str_replace('\\', '/', $a['show'])), basename(str_replace('\\', '/', $b['show']))));
+        unset($c);
         $m = self::store('lib');
         return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $dirs), 'exclude' => array_map([self::class, 'win'], self::store('dupexclude')),
             'scanned' => isset($m['scanned']) ? date('m-d H:i', $m['scanned']) : '', 'nocode' => $m['nocode'] ?? 0, 'codes' => array_values($codes),
@@ -1239,6 +1241,8 @@ class Avcode extends BaseController
             } else {
                 $files = array_values(array_unique(array_filter(array_map(static fn ($p) => self::scanFile((string) $p), (array) ($in['files'] ?? [])))));
                 if (! $files || count($files) !== count((array) ($in['files'] ?? []))) return $this->response->setStatusCode(400)->setJSON(['error' => '검색 폴더 안의 영상이 아닌 파일이 있습니다']);
+                // joined in the order of the names ("... A" before "... B", "-2" before "-10"), whatever order they were listed in
+                usort($files, static fn ($a, $b) => strnatcasecmp(basename($a), basename($b)));
                 $ext = array_map(static fn ($f) => strtolower(pathinfo($f, PATHINFO_EXTENSION)), $files);
                 if (count($files) === 1 && ! array_intersect($ext, ['wmv', 'avi'])) return $this->response->setStatusCode(400)->setJSON(['error' => '파일 하나만 고르면 변환입니다: wmv, avi만 됩니다']);
                 $lock = fopen(WRITEPATH . 'avcode-merge.lock', 'c');
