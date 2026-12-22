@@ -296,7 +296,7 @@ class Avcode extends BaseController
     }
 
     private const TG = ['model' => 'translategemma:12b', 'tg' => true];
-    private const TG_PROMPT = "You are a professional Japanese (ja) to Korean (ko) translator. Your goal is to accurately convey the meaning and nuances of the original Japanese text while adhering to Korean grammar, vocabulary, and cultural sensitivities.\nKeep every line on its own line, in the same order; leave the part before each colon, product codes, dates and numbers as they are.\nProduce only the Korean translation, without any additional explanations or commentary. Please translate the following Japanese text into Korean:\n\n\n";
+    private const TG_PROMPT = "You are a professional Japanese (ja) to Korean (ko) translator. Your goal is to accurately convey the meaning and nuances of the original Japanese text while adhering to Korean grammar, vocabulary, and cultural sensitivities.\nKeep every line on its own line, in the same order; leave the part before each colon, product codes, dates and numbers as they are.\nA word partly masked with 〇, ○, ●, * or × stands for the full word: restore it and write it in full in Korean, without any masking symbol.\nProduce only the Korean translation, without any additional explanations or commentary. Please translate the following Japanese text into Korean:\n\n\n";
 
     /** One Ollama chat, read as a stream so an aborted answer keeps what was written: [text, error, seconds] */
     private static function ask(array $m, string $text, float $temp, float $left): array
@@ -304,7 +304,7 @@ class Avcode extends BaseController
         $payload = [
             'model' => $m['model'], 'stream' => true, 'think' => false, 'keep_alive' => (O::HOLD_AFTER / 60) . 'm',
             'messages' => [
-                ['role' => 'system', 'content' => '일본어를 자연스러운 한국어로 번역하는 번역가. 줄 구조와 "키:" 부분은 그대로 두고 값만 번역한다. 품번, 날짜, 숫자, 영문 이름은 그대로 둔다. 번역문만 출력한다.'],
+                ['role' => 'system', 'content' => '일본어를 자연스러운 한국어로 번역하는 번역가. 줄 구조와 "키:" 부분은 그대로 두고 값만 번역한다. 품번, 날짜, 숫자, 영문 이름은 그대로 둔다. 원문에서 〇, ○, ●, *, × 같은 기호로 일부 글자를 가린 낱말은 가려진 글자를 채운 원래 낱말로 읽고, 번역문에도 기호 없이 온전한 낱말로 쓴다. 번역문만 출력한다.'],
                 ['role' => 'user', 'content' => $text],
             ],
             'options' => ['temperature' => $temp, 'repeat_penalty' => 1.15, 'num_ctx' => 8192, 'num_predict' => 1500] + (isset($m['num_gpu']) ? ['num_gpu' => $m['num_gpu']] : []),
