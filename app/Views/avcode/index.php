@@ -141,7 +141,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div class="avc-refs" id="avcLinks" style="margin:10px 10px 2px"></div>
   </div>
   <div class="avc-box avc-copy" id="nfoBox" hidden>
-    <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우와, 위에서 체크한 항목을 넣습니다 (나머지는 그대로) <span class="avc-st" id="nfoSt"></span> <button class="btn secondary" type="button" id="nfoRe">파일 다시 검색</button></h3>
+    <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우와, 위에서 체크한 항목을 넣습니다 (나머지는 그대로) <span class="avc-st" id="nfoSt"></span> <button class="btn secondary" type="button" id="nfoRe">파일 다시 검색</button> <label style="cursor:pointer;white-space:nowrap" title="배우 관리의 LTX 배우를 목록과 NFO에 넣음"><input type="checkbox" id="nfoLtx"> LTX</label></h3>
     <div class="nfo-actors" id="nfoMatched" style="margin:0 0 6px"></div>
     <div id="nfoFiles"></div>
   </div>
@@ -575,6 +575,17 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
         (f.info || []).map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('') + `</div>`
         : f.why ? '' : `<div class="avc-st" style="margin-top:4px">NFO 없음: "NFO 추가"를 누르면 ${f.split ? `모든 파트가 같이 쓰는 ${esc(tail(f.nfo_show))}(폴더 이름)를 폴더에` : `${esc(tail(f.nfo_show))} 파일을 영상 옆에`} 만듭니다</div>`) + `</div>`).join('');
   }
+  // "LTX": the actor of that name in 배우 관리 joins the matched actors, and so the NFO
+  async function ltxAdd() {
+    if (matched.some(a => a.name === 'LTX')) return;
+    try {
+      const a = ((await api(U.actors + '?q=LTX')).actors || []).find(x => x.name === 'LTX');
+      if (!a) { $('nfoLtx').checked = false; $('nfoSt').textContent = '배우 관리에 이름이 LTX인 배우가 없습니다'; return; }
+      if ($('nfoLtx').checked && !matched.some(x => x.name === 'LTX')) { matched.push(a); paintNfo(); }
+    } catch (e) { $('nfoLtx').checked = false; $('nfoSt').textContent = '실패: ' + e.message; }
+  }
+  $('nfoLtx').addEventListener('change', () => { if ($('nfoLtx').checked) ltxAdd(); else { matched = matched.filter(a => a.name !== 'LTX'); paintNfo(); } });
+  $('nfoLtx').addEventListener('click', ev => ev.stopPropagation());
   async function nfoStart(code, cast, jp, people) {
     $('nfoBox').hidden = false; matched = []; vfiles = []; paintNfo();
     $('nfoSt').textContent = '배우 매칭, 영상 찾는 중...';
@@ -584,6 +595,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       matched = m.actors || []; vfiles = f.files || [];
       paintNfo();
       nfoFound(f, code);
+      if ($('nfoLtx').checked) ltxAdd();   // stays ticked from one search to the next
       acLoad();
     } catch (e) { $('nfoSt').textContent = '실패: ' + e.message; }
   }
@@ -602,7 +614,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   });
   $('nfoBox').addEventListener('click', async ev => {
     const d = ev.target.closest('[data-drop]'), b = ev.target.closest('[data-save]'), pr = ev.target.closest('[data-parts]');
-    if (d) { matched.splice(+d.dataset.drop, 1); paintNfo(); return; }
+    if (d) { if (matched[+d.dataset.drop].name === 'LTX') $('nfoLtx').checked = false; matched.splice(+d.dataset.drop, 1); paintNfo(); return; }
     if (pr) {   // all parts in that folder -> <CODE>-part<N>, then the folders are read again
       const f = vfiles[+pr.dataset.parts];
       f.note = '이름 바꾸는 중...'; paintNfo();
