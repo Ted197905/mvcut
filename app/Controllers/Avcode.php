@@ -630,6 +630,7 @@ class Avcode extends BaseController
                       'split' => $t['split'], 'part' => $t['part'], 'want' => $t['want'] !== '' && pathinfo($path, PATHINFO_FILENAME) !== $t['want'] ? $t['want'] : '', 'why' => $t['why'], 'poster_show' => self::win($t['poster'])];
             if (count($out) >= 30) break;
         }
+        usort($out, static fn ($a, $b) => strcmp(dirname($a['file']), dirname($b['file'])) ?: strnatcasecmp(basename($a['file']), basename($b['file'])));   // a folder's files together, by name
         return $this->response->setJSON(['code' => $code, 'files' => $out, 'videos' => count($ix['files']), 'built' => date('m-d H:i', $ix['built']), 'folders' => count(self::store('folders'))]);
     }
 
@@ -1041,7 +1042,7 @@ class Avcode extends BaseController
             // parts 1, 2, 3 of one work are not duplicates: only the same part twice, or a whole file beside parts
             $parts = array_column($files, 'part');
             if (count($files) < 2 || (count(array_unique($parts)) === count($parts) && ! in_array('', $parts, true))) continue;
-            usort($files, static fn ($a, $b) => [$a['part'], $b['size']] <=> [$b['part'], $a['size']]);
+            usort($files, static fn ($a, $b) => strnatcasecmp(basename(str_replace('\\', '/', $a['show'])), basename(str_replace('\\', '/', $b['show']))) ?: $b['size'] <=> $a['size']);   // by name ("A" before "B"), the same name: larger first
             $groups[] = ['code' => $code, 'files' => $files];
         }
         usort($groups, static fn ($a, $b) => strnatcasecmp($a['code'], $b['code']));
