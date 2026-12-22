@@ -431,6 +431,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
               // what r18.dev lacks comes from missav's rows, then from avdbs' (there in Korean)
               release_date: r.release_date || mi['配信開始日'] || mi['発売日'] || (ai['출시'] || '').replace(/\./g, '-'),
               actresses_kana: r.actresses_kana || mi['女優'] || ((av && av.cast) || []).join(', '), directors_kanji: r.directors_kanji || mi['監督'] || ai['감독'] || '' };
+    $('nfoLtx').checked = d.ltx === true;
     manual = {}; editK = ''; HAND.forEach(k => { if (d.manual && d.manual[k]) manual[k] = d.manual[k]; });
     (d.checks || []).forEach(k => { if (NFOROW[k]) nfoOn[k] = true; });   // as they were ticked the last time
     copyRows();
@@ -584,7 +585,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       if ($('nfoLtx').checked && !matched.some(x => x.name === 'LTX')) { matched.push(a); paintNfo(); }
     } catch (e) { $('nfoLtx').checked = false; $('nfoSt').textContent = '실패: ' + e.message; }
   }
-  $('nfoLtx').addEventListener('change', () => { if ($('nfoLtx').checked) ltxAdd(); else { matched = matched.filter(a => a.name !== 'LTX'); paintNfo(); } });
+  // off unless this code's record says on; the record is written only by a click
+  const ltxKeep = () => { if (rows.code) api('<?= site_url('avcode/record') ?>', { code: rows.code, ltx: $('nfoLtx').checked }).catch(() => {}); };
+  $('nfoLtx').addEventListener('change', () => { ltxKeep(); if ($('nfoLtx').checked) ltxAdd(); else { matched = matched.filter(a => a.name !== 'LTX'); paintNfo(); } });
   $('nfoLtx').addEventListener('click', ev => ev.stopPropagation());
   async function nfoStart(code, cast, jp, people) {
     $('nfoBox').hidden = false; matched = []; vfiles = []; paintNfo();
@@ -595,7 +598,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       matched = m.actors || []; vfiles = f.files || [];
       paintNfo();
       nfoFound(f, code);
-      if ($('nfoLtx').checked) ltxAdd();   // stays ticked from one search to the next
+      if ($('nfoLtx').checked) ltxAdd();   // as kept with this code's record
       acLoad();
     } catch (e) { $('nfoSt').textContent = '실패: ' + e.message; }
   }
@@ -614,7 +617,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   });
   $('nfoBox').addEventListener('click', async ev => {
     const d = ev.target.closest('[data-drop]'), b = ev.target.closest('[data-save]'), pr = ev.target.closest('[data-parts]');
-    if (d) { if (matched[+d.dataset.drop].name === 'LTX') $('nfoLtx').checked = false; matched.splice(+d.dataset.drop, 1); paintNfo(); return; }
+    if (d) { if (matched[+d.dataset.drop].name === 'LTX') { $('nfoLtx').checked = false; ltxKeep(); } matched.splice(+d.dataset.drop, 1); paintNfo(); return; }
     if (pr) {   // all parts in that folder -> <CODE>-part<N>, then the folders are read again
       const f = vfiles[+pr.dataset.parts];
       f.note = '이름 바꾸는 중...'; paintNfo();

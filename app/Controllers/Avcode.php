@@ -180,7 +180,7 @@ class Avcode extends BaseController
             'r18' => $r18,
         ];
         $old = $row ? (json_decode((string) $row['data'], true) ?: []) : [];
-        foreach (['checks', 'manual'] as $k) if (isset($old[$k])) $data[$k] = $old[$k];   // a fresh search keeps the ticks
+        foreach (['checks', 'manual', 'ltx'] as $k) if (isset($old[$k])) $data[$k] = $old[$k];   // a fresh search keeps the ticks
         // r18.dev's cover is kept here
         $ext = $row['cover_auto'] ?? '';
         $url = (string) ($r18['cover'] ?? '');
@@ -205,7 +205,8 @@ class Avcode extends BaseController
         $row = $db->table('av_codes')->where('code', self::code((string) ($in['code'] ?? '')))->get()->getRowArray();
         if (! $row) return $this->response->setStatusCode(404)->setJSON(['error' => '검색 기록 없음']);
         $d = json_decode((string) $row['data'], true) ?: [];
-        foreach (['missav', 'avdbs', 'checks', 'manual'] as $k) if (is_array($in[$k] ?? null)) $d[$k] = $in[$k];   // checks: the rows ticked for the NFO
+        foreach (['missav', 'avdbs', 'checks', 'manual'] as $k) if (is_array($in[$k] ?? null)) $d[$k] = $in[$k];
+        if (is_bool($in['ltx'] ?? null)) $d['ltx'] = $in['ltx'];   // the LTX tick, written only when the user clicks it   // checks: the rows ticked for the NFO
         $db->table('av_codes')->where('id', $row['id'])->update(['data' => json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'updated_at' => gmdate('Y-m-d H:i:s')]);
         return $this->response->setJSON(['ok' => true]);
     }
