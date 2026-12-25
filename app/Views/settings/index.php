@@ -7,7 +7,7 @@
   <?php if ($auto): ?>
   <section class="set-card" id="auto">
     <h2>자동 기능</h2>
-    <p class="muted small" style="margin-bottom:14px">서버가 스스로 돌리는 작업입니다. 끄면 다음 차례부터 멈추고, 지금 하던 작업은 그 한 건까지 마칩니다(초안 작성은 쓰던 도중에도 멈추고 모델을 내림). 지금 실행 중인 것은 화면 맨 아래 상태 바에 보입니다.</p>
+    <p class="muted small" style="margin-bottom:14px">서버가 스스로 돌리는 작업입니다. 끄면 다음 차례부터 멈추고, 지금 하던 작업은 그 한 건까지 마칩니다.</p>
     <?php $g = null; foreach ($auto as $r): ?>
       <?php if ($r['group'] !== $g): $g = $r['group']; ?><div class="auto-group"><?= esc($g) ?></div><?php endif ?>
       <div class="auto-row<?= $r['on'] ? '' : ' off' ?>">
@@ -29,29 +29,11 @@
       if (!r.ok) throw new Error(MV.httpError(r.status));
       const row = c.closest('.auto-row');
       row.classList.toggle('off', !c.checked);
-      row.querySelector('.auto-st').textContent = c.checked ? (c.dataset.key === 'draft_auto' ? '자동 등록' : '켜짐') : (c.dataset.key === 'draft_auto' ? '반자동' : '꺼짐');
+      row.querySelector('.auto-st').textContent = c.checked ? '켜짐' : '꺼짐';
     } catch (err) { c.checked = !c.checked; alert('저장하지 못했습니다: ' + err.message); }
     c.disabled = false;
   });
   </script>
-  <section class="set-card" id="drafts">
-    <h2>초안 배치</h2>
-    <p class="muted small" style="margin-bottom:14px">배치 시간별로 고를 초안 후보 수와, 후보를 고를 때 비중을 높일 종류입니다. 다음 배치부터 적용됩니다.</p>
-    <form method="post" action="<?= site_url('settings/drafts') ?>">
-      <?= csrf_field() ?>
-      <div class="auto-group">시간별 후보 수 (1~300)</div>
-      <?php foreach ($drafts['count'] as $h => $n): ?>
-        <div class="auto-row"><div class="auto-txt"><b><?= esc($h) ?>시 배치</b></div>
-          <input class="input" type="number" name="count[<?= esc($h, 'attr') ?>]" min="1" max="300" step="1" value="<?= (int) $n ?>" style="width:90px;text-align:right" aria-label="<?= esc($h, 'attr') ?>시 후보 수"> 건</div>
-      <?php endforeach ?>
-      <div class="auto-group">초안 특징 (여러 개 선택 가능. 종류별 최소 비율: 1개 선택 60%, 2개 각 40%, 3개 각 30%)</div>
-      <?php foreach (\App\Libraries\Ops::DRAFT_FOCUS as $k => $label): ?>
-        <div class="auto-row"><div class="auto-txt"><b><?= esc($label) ?></b></div>
-          <label class="sw"><input type="checkbox" name="focus[]" value="<?= esc($k, 'attr') ?>"<?= in_array($k, $drafts['focus'], true) ? ' checked' : '' ?>><span></span></label></div>
-      <?php endforeach ?>
-      <button class="btn" type="submit" style="margin-top:10px">저장</button>
-    </form>
-  </section>
   <?php endif ?>
 
   <section class="set-card">

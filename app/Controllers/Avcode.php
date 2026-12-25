@@ -357,8 +357,7 @@ class Avcode extends BaseController
         $m = $tg ? self::TG : Qwen::MODELS['gemma'];
         session_write_close();
         set_time_limit(0);
-        O::hold();   // like the chat pages: the automatic work waits and its models leave the GPU
-        O::unloadOthers($m['model']);
+        O::unloadOthers($m['model']);   // like the chat pages: other models leave the GPU
         $src = explode("\n", $text);
         $key = static fn (string $l): string => preg_match('/^([^:：]{1,40})[:：]/u', $l, $x) ? trim($x[1]) : '';
         $out = $skipped = $rounds = [];
@@ -424,7 +423,6 @@ class Avcode extends BaseController
         foreach ($out as $i => $l) {   // came back as it was, still Japanese: not translated
             if (isset($src[$i]) && $l === $src[$i] && $japanese(preg_replace('/^[^:：]{1,40}[:：]/u', '', $l)) && ! in_array($l, $skipped, true)) $skipped[] = $l;
         }
-        O::hold();
         @file_put_contents(WRITEPATH . 'logs/avcode-translate.log', json_encode([
             'at' => date('Y-m-d H:i:s'), 'model' => $m['model'], 'code' => mb_substr((string) ($in['code'] ?? ''), 0, 20), 'lines' => count($src), 'chars' => mb_strlen($text),
             'sec' => round(microtime(true) - $t0, 1), 'rounds' => $rounds, 'skipped' => $skipped, 'fail' => $fail,

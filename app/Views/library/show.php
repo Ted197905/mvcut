@@ -67,11 +67,11 @@ $srcSum = $isImg
     <section class="xpost" id="xPost">
       <div class="xpost-head">
         <b>X 본문</b>
-        <span class="muted small" id="xSlot"><?= $nextSlot ? '다음 예약 슬롯 ' . esc(\App\Libraries\XWatch::kst($nextSlot, 'n/j H:i')) . ' (초안 설정의 간격 규칙, Send to X 때 작성창에 넣음)' : '예약 슬롯 없음 (X 관리에서 계정을 연결하면 초안 규칙대로 예약 시각을 넣습니다)' ?></span>
+        <span class="muted small" id="xSlot"><?= $nextSlot ? '다음 예약 슬롯 ' . esc(\App\Libraries\XWatch::kst($nextSlot, 'n/j H:i')) . ' (Send to X 때 작성창에 넣음)' : '예약 슬롯 없음 (X 관리에서 계정을 연결하면 초안 규칙대로 예약 시각을 넣습니다)' ?></span>
       </div>
       <?php if ($days): ?>
         <div class="xpost-day"><span class="muted small">게시 날짜</span>
-          <span class="seg dr-day" title="Send to X 때 그 날의 첫 빈 슬롯을 예약 시각으로 넣습니다 (초안과 같은 규칙)">
+          <span class="seg dr-day" title="Send to X 때 그 날의 첫 빈 슬롯을 예약 시각으로 넣습니다">
             <?php foreach ($days as $dy): ?>
               <label class="seg-item"><input type="radio" name="xDay" value="<?= esc($dy['date'], 'attr') ?>"<?= $dy['default'] ? ' checked' : '' ?>><span><?= esc($dy['label']) ?></span></label>
             <?php endforeach ?>

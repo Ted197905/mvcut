@@ -19,10 +19,6 @@ class Cookies
         'tiktok'    => ['label' => 'TikTok',    'domains' => ['tiktok.com'], 'site' => 'https://www.tiktok.com/', 'session' => ['sessionid'], 'drop' => ['_waftokenid']],
         // a second X account used only by the X watch restriction checks (never the watched account)
         'xprobe'    => ['label' => 'X 검사용 부계정', 'domains' => ['x.com', 'twitter.com'], 'site' => 'https://x.com/', 'session' => ['auth_token', 'ct0']],
-        // the hallyuwire collector sends these with its fmkorea requests (the site answers HTTP 430 to a browser without a session);
-        // stored where the collector reads per-source cookies (<source id>.txt), not in secrets/
-        'fmkorea'   => ['label' => '에펨코리아 (수집기)', 'domains' => ['fmkorea.com'], 'site' => 'https://www.fmkorea.com/', 'session' => [],
-                        'path' => '/srv/hallyuwire/cookies/fmkorea_best.txt'],
     ];
 
     /** Cookies that carry the session; used for the expiry readout. */

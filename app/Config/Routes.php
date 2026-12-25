@@ -15,7 +15,6 @@ $routes->post('logout', 'Auth::logout');
 $routes->get('session/expired', 'Auth::expired');
 $routes->get('share/(:num)/(:num)/([a-f0-9]{64})', 'Media::share/$1/$2/$3');
 $routes->get('actorimg/(\d+)\.jpg', 'Avcode::actorimg/$1');   // actress photos for NFO files (Plex reads them without a login)
-$routes->get('share-hw/(:num)/(:num)/([a-f0-9]{64})', 'Collect::share/$1/$2/$3');
 
 // YouTube downloads + subtitles + summary: public, no login
 $routes->get('youtube', 'Youtube::index');
@@ -35,8 +34,6 @@ $routes->post('xapi/posts', 'XApi::posts');
 $routes->post('xapi/import', 'XApi::import');
 $routes->post('xapi/scheduled', 'XApi::scheduled');
 $routes->get('xapi/jobs/(:num)', 'XApi::job/$1');
-$routes->get('xapi/queue', 'XApi::queue');
-$routes->post('xapi/queue/(:num)', 'XApi::queueDone/$1');
 $routes->post('xapi/purge/(:num)', 'XApi::purge/$1');
 $routes->get('xapi/devices', 'XApi::devices');
 $routes->post('xapi/devices/(:num)', 'XApi::device/$1');
@@ -46,7 +43,6 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->get('settings', 'Settings::index');
     $routes->post('settings/account', 'Settings::account');
     $routes->post('settings/auto', 'Settings::auto');
-    $routes->post('settings/drafts', 'Settings::drafts');
     $routes->post('settings/cookies/([a-z]+)', 'Settings::uploadCookie/$1');
     $routes->post('settings/cookies/([a-z]+)/delete', 'Settings::deleteCookie/$1');
 
@@ -124,77 +120,9 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->post('api/import/duplicates', 'Import::duplicates');
     $routes->post('api/import', 'Import::submit');
 
-    $routes->group('xquote', ['filter' => 'admin'], static function (RouteCollection $routes) {
-        $routes->get('', 'XQuote::index');
-        $routes->post('refresh', 'XQuote::refresh');
-        $routes->post('used', 'XQuote::used');
-    });
-    $routes->group('collect', ['filter' => 'admin'], static function (RouteCollection $routes) {
-        $routes->get('', 'Collect::index');
-        $routes->get('(:num)', 'Collect::show/$1');
-        $routes->get('log', 'Collect::log');
-        $routes->get('media/(:num)', 'Collect::file/$1');
-        $routes->post('(:num)/library', 'Collect::toLibrary/$1');
-        $routes->post('(:num)/xlinks', 'Collect::xLinks/$1');
-        $routes->post('cookies', 'Collect::cookies');
-        $routes->get('idols', 'Collect::idols');
-        $routes->post('idols', 'Collect::idolSave');
-        $routes->post('(:num)/used', 'Collect::used/$1');
-        $routes->post('(:num)/delete', 'Collect::delete/$1');
-    });
 
-    $routes->group('ssul', ['filter' => 'admin'], static function (RouteCollection $routes) {
-        $routes->get('', 'Ssul::index');
-        $routes->get('status', 'Ssul::status');
-        $routes->post('jobs', 'Ssul::create');
-        $routes->post('auto', 'Ssul::auto');
-        $routes->post('(:num)/save', 'Ssul::save/$1');
-        $routes->post('(:num)/draft', 'Ssul::draft/$1');
-        $routes->post('(:num)/redo', 'Ssul::redo/$1');
-        $routes->post('(:num)/delete', 'Ssul::delete/$1');
-    });
 
-    $routes->group('fanfic', ['filter' => 'admin'], static function (RouteCollection $routes) {
-        $routes->get('', 'Fanfic::index');
-        $routes->get('status', 'Fanfic::status');
-        $routes->post('jobs', 'Fanfic::create');
-        $routes->get('config', 'Fanfic::config');
-        $routes->post('config', 'Fanfic::saveConfig');
-        $routes->post('seed', 'Fanfic::seed');
-        $routes->post('learn', 'Fanfic::learn');
-        $routes->post('auto', 'Fanfic::auto');
-        $routes->post('(:num)/save', 'Fanfic::save/$1');
-        $routes->post('(:num)/draft', 'Fanfic::draft/$1');
-        $routes->post('(:num)/redo', 'Fanfic::redo/$1');
-        $routes->post('(:num)/next', 'Fanfic::next/$1');
-        $routes->post('(:num)/delete', 'Fanfic::delete/$1');
-    });
-    $routes->group('hssul', ['filter' => 'admin'], static function (RouteCollection $routes) {
-        $routes->get('', 'Hssul::index');
-        $routes->get('status', 'Hssul::status');
-        $routes->post('post/(:num)/make', 'Hssul::make/$1');
-        $routes->post('post/(:num)/pick', 'Hssul::pick/$1');
-        $routes->post('post/(:num)/hide', 'Hssul::hide/$1');
-        $routes->post('job/(:num)/save', 'Hssul::save/$1');
-        $routes->post('job/(:num)/image', 'Hssul::image/$1');
-        $routes->post('job/(:num)/draft', 'Hssul::draft/$1');
-        $routes->post('job/(:num)/redo', 'Hssul::redo/$1');
-        $routes->post('job/(:num)/delete', 'Hssul::delete/$1');
-    });
 
-    $routes->group('hnews', ['filter' => 'admin'], static function (RouteCollection $routes) {
-        $routes->get('', 'Hnews::index');
-        $routes->get('status', 'Hnews::status');
-        $routes->get('pulse', 'Hnews::pulse');
-        $routes->get('topic/(:num)', 'Hnews::items/$1');
-        $routes->post('topic/(:num)/make', 'Hnews::make/$1');
-        $routes->post('topic/(:num)/hide', 'Hnews::hide/$1');
-        $routes->post('job/(:num)/save', 'Hnews::save/$1');
-        $routes->post('job/(:num)/image', 'Hnews::image/$1');
-        $routes->post('job/(:num)/draft', 'Hnews::draft/$1');
-        $routes->post('job/(:num)/redo', 'Hnews::redo/$1');
-        $routes->post('job/(:num)/delete', 'Hnews::delete/$1');
-    });
 
     $routes->group('qwen', ['filter' => 'admin'], static function (RouteCollection $routes) {
         $routes->get('', 'Qwen::index');
@@ -258,24 +186,6 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->post('pause', 'Ops::pause');
     });
 
-    $routes->group('drafts', ['filter' => 'admin'], static function (RouteCollection $routes) {
-        $routes->get('', 'Drafts::index');
-        $routes->get('status', 'Drafts::status');
-        $routes->post('(:num)/save', 'Drafts::save/$1');
-        $routes->post('(:num)/approve', 'Drafts::approve/$1');
-        $routes->post('(:num)/xfill', 'Drafts::xfill/$1');
-        $routes->post('mode', 'Drafts::mode');
-        $routes->post('slots', 'Drafts::slots');
-        $routes->post('(:num)/unapprove', 'Drafts::unapprove/$1');
-        $routes->post('(:num)/reject', 'Drafts::reject/$1');
-        $routes->post('(:num)/regen', 'Drafts::regen/$1');
-        $routes->post('(:num)/photos', 'Drafts::photos/$1');
-        $routes->match(['GET', 'POST'], '(:num)/video', 'Drafts::video/$1');
-        $routes->get('(:num)/source', 'Drafts::source/$1');
-        $routes->post('(:num)/copy', 'Drafts::copy/$1');
-        $routes->post('(:num)/delete', 'Drafts::delete/$1');
-        $routes->post('(:num)/ocr', 'Drafts::ocr/$1');
-    });
 
     $routes->group('admin', ['filter' => 'admin'], static function (RouteCollection $routes) {
         $routes->get('', 'Admin::index');

@@ -29,7 +29,7 @@ $models = array_map(static fn (array $m) => $m['title'], \App\Controllers\Qwen::
   const show = (k, j) => {
     $('cwTitle').textContent = MODELS[k] + (j.state === 'error' ? ' 답변 실패' : ' 답변 도착');
     $('cwText').textContent = j.text || '';
-    $('cwHint').textContent = j.held ? new Date(j.held * 1000).toTimeString().slice(0, 5) + '까지 다음 질문이 없으면 채팅을 끝내고 자동 작업을 다시 시작합니다.' : '';
+    $('cwHint').textContent = '';
     $('cwOpen').href = BASE + '/' + k;
     $('cwModal').hidden = false;
   };

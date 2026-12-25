@@ -4,7 +4,7 @@ namespace App\Database\Migrations;
 
 use CodeIgniter\Database\Migration;
 
-/** Posting grid of approved drafts (Drafts::SLOT_TYPES): q15, q20 or rand. */
+/** Posting grid (Slots::SLOT_TYPES): q15, q20 or rand. */
 class AddXWatchSlotType extends Migration
 {
     public function up()

@@ -45,7 +45,7 @@ class Library extends BaseController
         $media   = new MediaModel();
         $builder = $media->where('user_id', $userId);
         if (! $showX) $builder->where('source !=', 'x');
-        // how the item came in: 수동 (imported by hand) / 자동 (AutoLib); remembered per account like the category
+        // how the item came in: 수동 (imported by hand) / 자동 (copied by the collector that is gone now); remembered per account like the category
         $origin = $this->request->getGet('origin');
         if ($origin !== null) {
             $origin = in_array($origin, ['manual', 'auto'], true) ? $origin : '';
@@ -169,12 +169,12 @@ class Library extends BaseController
         $playable = MediaSupport::browserPlayable($item) || (bool) $item['has_proxy'];
         $pending  = (new JobModel())->where('media_id', $id)->whereIn('status', ['queued', 'running'])->orderBy('id', 'DESC')->first();
         try {
-            $slot = \App\Libraries\Drafts::nextSlot((int) session()->get('user_id'));   // Send to X schedules at the drafts' next free slot
+            $slot = \App\Libraries\Slots::nextSlot((int) session()->get('user_id'));   // Send to X schedules at the next free slot
         } catch (\Throwable $e) {
             $slot = null;
         }
         return view('library/show', ['title' => '라이브러리 상세', 'item' => $item, 'playable' => $playable, 'nextSlot' => $slot,
-                                     'days' => $slot ? \App\Libraries\Drafts::days((int) session()->get('user_id'), null) : [],
+                                     'days' => $slot ? \App\Libraries\Slots::days((int) session()->get('user_id')) : [],
                                      'cats' => (new CategoryModel())->names(),
                                      'pending' => $pending, 'siblings' => $media->postItems($item), 'back' => $this->backUrl(),
                                      'xwatch' => self::xwatchPanel((int) session()->get('user_id'))]);

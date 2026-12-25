@@ -65,7 +65,6 @@ class Qwen extends BaseController
             'caps' => $show['capabilities'] ?? [], 'quant' => $show['details']['quantization_level'] ?? '', 'params' => $show['details']['parameter_size'] ?? '',
             'loaded' => in_array($model, $loaded, true) || in_array($model . ':latest', $loaded, true),
             'others' => array_values(array_filter($loaded, static fn ($n) => ! str_starts_with($n, $model))),
-            'held' => O::held(),
         ];
     }
 
@@ -134,16 +133,12 @@ class Qwen extends BaseController
         if (array_key_exists('think', $in)) $payload['think'] = (bool) $in['think'];
         if (isset($this->m()['num_gpu'])) $payload['options']['num_gpu'] = $this->m()['num_gpu'];
 
-        // the question comes first: the automatic work (collector, judge, translate, drafts ...) waits from now until
-        // five minutes after the answer, and the models it had loaded leave the memory for this one
+        // the models other pages had loaded leave the memory for this one
         $file = $this->file((string) ($in['id'] ?? '')) ?? $this->file(bin2hex(random_bytes(8)));
         if (! is_dir(dirname($file))) @mkdir(dirname($file), 0775, true);
         foreach (glob(dirname($file) . '/*') ?: [] as $old) if (filemtime($old) < time() - 86400) @unlink($old);
         $fh = fopen($file, 'wb');
-        O::hold();
-        sleep(3);   // the loops notice within two seconds; a request they had already sent finishes on its still loaded model
         O::unloadOthers($payload['model']);
-        $hold = time();
         session_write_close();   // the answer takes minutes: other pages of the same login must not wait for it
         set_time_limit(0);
         ignore_user_abort(true);   // the page may leave and come back (tail); only 중지 (the .stop file) ends the answer
@@ -156,16 +151,14 @@ class Qwen extends BaseController
         curl_setopt_array($ch, [
             CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE), CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
             CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 3600, CURLOPT_NOPROGRESS => false,
-            CURLOPT_WRITEFUNCTION => static function ($ch, string $data) use (&$last, &$hold, $fh, $file) {
+            CURLOPT_WRITEFUNCTION => static function ($ch, string $data) use (&$last, $fh, $file) {
                 fwrite($fh, $data);
                 echo $data;
                 flush();
                 $last = microtime(true);
-                if (time() - $hold >= 30) { O::hold(); $hold = time(); }   // still answering: the wait moves with it
                 return is_file($file . '.stop') ? 0 : strlen($data);   // 중지: Ollama stops writing
             },
-            CURLOPT_PROGRESSFUNCTION => static function () use (&$last, &$hold, $file) {
-                if (time() - $hold >= 30) { O::hold(); $hold = time(); }
+            CURLOPT_PROGRESSFUNCTION => static function () use (&$last, $file) {
                 if (microtime(true) - $last > 8) {
                     echo "{\"ping\":true}\n";
                     flush();
@@ -180,7 +173,6 @@ class Qwen extends BaseController
         fwrite($fh, $end);
         fclose($fh);
         echo $end;
-        O::hold();   // five minutes from the end of the answer; a new question starts them again
         exit;
     }
 
@@ -200,7 +192,7 @@ class Qwen extends BaseController
 
     /**
      * GET /qwen/peek/<id> - for the other pages of the site (partials/chatwatch): is answer <id> in?
-     * {state: run | done | error | stop | gone, text: its first lines, held: until when the automatic work waits}
+     * {state: run | done | error | stop | gone, text: its first lines}
      */
     public function peek(string $id)
     {
@@ -219,7 +211,7 @@ class Qwen extends BaseController
             if (mb_strlen($text) < 600) $text .= (string) ($j['message']['content'] ?? '');
         }
         $text = trim($text);
-        return $this->response->setJSON(['state' => $error !== '' ? 'error' : 'done', 'held' => O::held(),
+        return $this->response->setJSON(['state' => $error !== '' ? 'error' : 'done',
             'text' => $error !== '' ? $error : (mb_strlen($text) > 600 ? mb_substr($text, 0, 600) . ' ...' : $text)]);
     }
 

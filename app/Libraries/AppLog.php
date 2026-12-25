@@ -49,7 +49,7 @@ class AppLog
     public static function worker(string $line): void
     {
         $level = preg_match('/FAILED|failed|실패|error|exception/i', $line) ? 'error' : 'info';
-        $action = preg_match('/^(job \d+|xwatch|drafts|cleanup|worker|release|check)\b/i', $line, $m) ? strtolower($m[1]) : 'log';
+        $action = preg_match('/^(job \d+|xwatch|cleanup|worker|release|check)\b/i', $line, $m) ? strtolower($m[1]) : 'log';
         self::write($level, 'worker', $action, $line, null, null);
     }
 

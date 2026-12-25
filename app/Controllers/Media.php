@@ -48,7 +48,7 @@ class Media extends BaseController
 
     /**
      * POST /api/media/{id}/sharelink {text?} - mints that link for the page, saves the edited post text,
-     * and names the next free posting slot (the drafts' slot rule) so the composer opens with it set.
+     * and names the next free posting slot (Libraries\Slots) so the composer opens with it set.
      */
     public function shareLink(int $id)
     {
@@ -62,13 +62,13 @@ class Media extends BaseController
         try {
             if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day)) {
                 $force = ! empty($in['force']);
-                $slot  = \App\Libraries\Drafts::daySlot((int) $item['user_id'], $day, $force);
+                $slot  = \App\Libraries\Slots::daySlot((int) $item['user_id'], $day, $force);
                 $md    = (int) substr($day, 5, 2) . '/' . (int) substr($day, 8, 2);
                 if ($slot === null) return $this->response->setJSON($force
                     ? ['ok' => false, 'error' => $md . '에는 간격 규칙을 지키면서 넣을 시간이 남아 있지 않습니다.']
                     : ['ok' => false, 'confirm' => true, 'error' => $md . '에는 설정상 빈 슬롯이 없습니다 (하루 한도 또는 시간표가 찼습니다).']);
             } else {
-                $slot = \App\Libraries\Drafts::nextSlot((int) $item['user_id']);
+                $slot = \App\Libraries\Slots::nextSlot((int) $item['user_id']);
             }
         } catch (\Throwable $e) {
             \App\Libraries\AppLog::warn('library', 'send-to-x slot', $e->getMessage());

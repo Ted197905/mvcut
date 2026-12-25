@@ -121,7 +121,7 @@ class JobRunner
         if (! $src) throw new \RuntimeException('source media missing');
         $c = json_decode($job['params'], true) ?: [];
         $drop = ! empty($c['delete_source']);   // bulk convert: remove the original once converted
-        $keepTitle = ! empty($c['keep_title']); // AutoLib: the MP4 replaces the original, so it keeps the post's title
+        $keepTitle = ! empty($c['keep_title']); // the MP4 replaces the original, so it keeps the post's title
         unset($c['delete_source'], $c['keep_title']);   // not part of the cache key
         $key = json_encode(['convert' => $c]);
         if ($src['media_type'] === 'image') {
@@ -436,8 +436,8 @@ class JobRunner
 
     /** Runs a bin/*.py helper, reporting its "progress N" lines. */
     /**
-     * Asks Ollama to drop whatever it has on the GPU. The collector keeps small models resident
-     * (translation, judging, 3-4 GB each); the editor's own GPU helpers need that memory.
+     * Asks Ollama to drop whatever it has on the GPU (a chat or translation model may still be loaded);
+     * the editor's own GPU helpers need that memory.
      */
     public static function ollamaFree(): void
     {

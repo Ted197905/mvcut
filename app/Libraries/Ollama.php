@@ -6,7 +6,7 @@ namespace App\Libraries;
 class Ollama
 {
     public const MODEL = 'qwen4-ko';   // Qwen4 35B-A3B uncensored + the multilingual-fix LoRA (was Qwen3.5 9B until 2026-12-07)
-    /** Vision model for reading text off photos (the collector's research model). */
+    /** Vision model for reading text off photos. */
     public const VISION = 'huihui_ai/qwen3-vl-abliterated:8b-instruct';
 
     public static function url(): string

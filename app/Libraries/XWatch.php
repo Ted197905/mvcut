@@ -22,7 +22,6 @@ class XWatch
     private const RADAR_FRESH = 3 * 3600;   // the site answers from its own cache; a scan older than this is not a check
     private const XAUTODM    = 'https://xautodm.com/api/shadowban-check';
     private const TAISHIN    = 'https://taishin-miyamoto.com/ShadowBan/api/?screen_name=';
-    private const QUOTE_AFTER = 25 * 60;   // seconds from a probe check to the X 인용 대상 search
     private const TAISHIN_CONTROL = 'NASA';   // an account that is certainly not restricted
     private const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
     public const KINDS = ['post', 'reply', 'quote', 'repost'];
@@ -57,7 +56,6 @@ class XWatch
         'posts'     => ['게시 기록 보내기', 'x.com에서 본 내 게시물을 서버로 보내 게시 간격과 개수를 계산'],
         'notify'    => ['제한/간격 알림', '서치밴 검사 결과가 바뀌면 데스크톱 알림, 아이콘에 다음 게시까지 남은 시간'],
         'scheduled' => ['예약 목록 동기화', 'X 예약 게시 목록을 서버로 보냄'],
-        'queue'     => ['승인 초안 자동 예약', '승인한 초안을 이 브라우저의 X 계정으로 예약 게시에 등록'],
         'sendx'     => ['Send to X', 'MV Cut 화면에서 누르면 X 작성 창을 열어 글과 파일을 채움'],
         'save'      => ['SAVE 버튼', 'TikTok, YouTube, Instagram, X, Facebook 게시물에 SAVE 버튼을 달아 라이브러리에 담음'],
         'purge'     => ['게시물 정리', 'MV Cut에서 시작한 게시물 정리(삭제)를 이 브라우저의 X 탭에서 실행'],
@@ -624,13 +622,6 @@ class XWatch
             $j = ['ok' => false, 'error' => 'checker failed: ' . mb_substr(trim($r['stderr']), -300)];
         }
         $j['source'] = 'probe';
-        // X 인용 대상 searches with the same probe account: it goes 25 minutes after this check, so the two never
-        // share one 15-minute search window (50 pages) (user, 2026-11-25)
-        try {
-            db_connect()->table(env('hallyuwire.db', 'hallyuwire') . '.sources')->where('id', 'x_quote')
-                ->update(['next_run_at' => gmdate('Y-m-d H:i:s', time() + self::QUOTE_AFTER)]);
-        } catch (\Throwable $e) {
-        }
         // the watched account's posts the probe saw: posting history for posts made without the extension
         if (is_array($j['posts'] ?? null)) {
             $j['posts_seen'] = count($j['posts']);

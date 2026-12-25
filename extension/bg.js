@@ -179,139 +179,6 @@ async function pollScheduled() {
   }
 }
 
-// ---- approved drafts (MV Cut /drafts) -> X scheduled posts, every 2 minutes ----
-// The same requests X's composer makes: media to upload.x.com (INIT/APPEND/FINALIZE), then the
-// CreateScheduledTweet GraphQL mutation. They have to come from an x.com page: X answers 403 to the
-// same POSTs from this worker (chrome-extension:// origin), so they run inside an x.com tab (one is
-// opened in the background and closed again when none is open). Only for the watched account.
-const CREATE_SCHED_QID = 'LCVzRQGxOaGnOnYH01NQXg';
-const ct0Cookie = () => new Promise((r) => chrome.cookies.get({ url: 'https://x.com', name: 'ct0' }, (c) => r(c && c.value)));
-
-// runs in the x.com page (MAIN world); everything it needs comes in as arguments
-async function scheduleInPage(item, qid, auth) {
-  const f = window.__mvxOrigFetch || window.fetch;
-  const ct0 = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1];
-  if (!ct0) return { error: 'x.com 로그아웃 상태' };
-  const h = { authorization: auth, 'x-csrf-token': ct0, 'x-twitter-active-user': 'yes', 'x-twitter-auth-type': 'OAuth2Session' };
-  const base = 'https://upload.x.com/i/media/upload.json';
-  try {
-    const media_ids = [];
-    for (const file of item.files || []) {
-      // bytes come from the worker: x.com's CSP does not let the page fetch from MV Cut
-      const bin = atob(file.b64);
-      const buf = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-      const type = file.mime || 'application/octet-stream';
-      const blob = new Blob([buf], { type });
-      const video = file.kind === 'video' || /^video\//.test(type);
-      let r = await f(base + '?command=INIT&total_bytes=' + blob.size + '&media_type=' + encodeURIComponent(type)
-        + '&media_category=' + (video ? 'tweet_video' : 'tweet_image'), { method: 'POST', credentials: 'include', headers: h });
-      if (!r.ok) throw new Error('미디어 INIT HTTP ' + r.status);
-      const id = String((await r.json()).media_id_string || '');
-      const CHUNK = 4 * 1024 * 1024;
-      for (let i = 0, seg = 0; i < blob.size; i += CHUNK, seg++) {
-        const fd = new FormData();
-        fd.append('media', blob.slice(i, i + CHUNK, type), file.filename || 'file');
-        r = await f(base + '?command=APPEND&media_id=' + id + '&segment_index=' + seg, { method: 'POST', credentials: 'include', headers: h, body: fd });
-        if (!r.ok) throw new Error('미디어 APPEND HTTP ' + r.status);
-      }
-      r = await f(base + '?command=FINALIZE&media_id=' + id, { method: 'POST', credentials: 'include', headers: h });
-      if (!r.ok) throw new Error('미디어 FINALIZE HTTP ' + r.status);
-      let j = await r.json();
-      for (let n = 0; j.processing_info && j.processing_info.state !== 'succeeded'; n++) {
-        if (j.processing_info.state === 'failed' || n > 60) throw new Error('미디어 처리 실패');
-        await new Promise((res) => setTimeout(res, 1000 * Math.min(10, j.processing_info.check_after_secs || 2)));
-        j = await (await f(base + '?command=STATUS&media_id=' + id, { credentials: 'include', headers: h })).json();
-      }
-      media_ids.push(id);
-    }
-    const variables = { post_tweet_request: { auto_populate_reply_metadata: false, status: item.text, exclude_reply_user_ids: [], media_ids }, execute_at: item.at };
-    const r = await f('https://x.com/i/api/graphql/' + qid + '/CreateScheduledTweet', {
-      method: 'POST', credentials: 'include', headers: Object.assign({ 'content-type': 'application/json' }, h),
-      body: JSON.stringify({ variables, queryId: qid })
-    });
-    const j = await r.json().catch(() => ({}));
-    const xid = j && j.data && j.data.tweet && j.data.tweet.rest_id;
-    if (!r.ok || !xid) return { error: '예약 등록 실패: ' + ((j.errors && j.errors[0] && j.errors[0].message) || (r.ok ? JSON.stringify(j).slice(0, 160) : 'HTTP ' + r.status)) };
-    return { x_id: String(xid) };
-  } catch (e) {
-    return { error: String(e.message || e).slice(0, 240) };
-  }
-}
-
-// an x.com tab to run in: an open one, or a background one this call opens (closed by the caller)
-async function xTab() {
-  const tabs = await chrome.tabs.query({ url: ['https://x.com/*'], status: 'complete' });
-  if (tabs.length) return { id: tabs[0].id, opened: false };
-  const t = await chrome.tabs.create({ url: 'https://x.com/home', active: false });
-  await new Promise((res) => {
-    const done = (id, info) => { if (id === t.id && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); res(); } };
-    chrome.tabs.onUpdated.addListener(done);
-    setTimeout(() => { chrome.tabs.onUpdated.removeListener(done); res(); }, 30000);
-  });
-  await new Promise((res) => setTimeout(res, 2000));
-  return { id: t.id, opened: true };
-}
-
-async function fileB64(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error('파일 HTTP ' + r.status);
-  const bytes = new Uint8Array(await r.arrayBuffer());
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-
-async function scheduleOne(item, tabId) {
-  const files = [];
-  for (const f of item.files || []) files.push({ b64: await fileB64(f.url), mime: f.mime, kind: f.kind, filename: f.filename });
-  const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: scheduleInPage,
-    args: [Object.assign({}, item, { files }), CREATE_SCHED_QID, X_WEB_AUTH] });
-  const out = res && res.result;
-  if (!out) throw new Error('x.com 탭에서 실행하지 못했습니다');
-  if (out.error) throw new Error(out.error);
-  return out.x_id;
-}
-
-let queueBusy = false;
-async function processQueue() {
-  if (queueBusy || !(await feat('queue'))) return;
-  queueBusy = true;
-  try {
-    const s = await get(['status', 'viewer', 'queued']);
-    const handle = (s.status && s.status.handle) || '';
-    if (!handle || !s.viewer || s.viewer.toLowerCase() !== handle.toLowerCase()) return;
-    const ct0 = await ct0Cookie();
-    if (!ct0) return;
-    const q = await api('/xapi/queue');
-    const items = q.items || [];
-    if (!items.length) return;
-    const done = s.queued || {};   // draft id -> X id, so a report that failed to reach MV Cut is retried, never the scheduling
-    let tab = null;
-    for (const item of items) {
-      const body = {};
-      if (done[item.id]) body.x_id = done[item.id];
-      else {
-        try {
-          if (!tab) tab = await xTab();
-          body.x_id = await scheduleOne(item, tab.id);
-          done[item.id] = body.x_id;
-          await set({ queued: done });
-        } catch (e) { body.error = String(e.message || e).slice(0, 250); }
-      }
-      await api('/xapi/queue/' + item.id, { method: 'POST', body: JSON.stringify(body) });
-      if (body.x_id) { delete done[item.id]; await set({ queued: done }); }
-    }
-    if (tab && tab.opened) chrome.tabs.remove(tab.id).catch(() => {});
-    await set({ lastError: '' });
-    pollScheduled();
-  } catch (e) {
-    await set({ lastError: String(e.message || e) });
-  } finally {
-    queueBusy = false;
-  }
-}
-
 async function addPosts(list) {
   const s = await get(['posts', 'status', 'viewer']);
   const posts = s.posts || {};
@@ -374,7 +241,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       .catch((e) => reply({ ok: false, error: e.message }));
     return true;
   }
-  if (msg && msg.type === 'poll') { upload().then(poll).then(processQueue).then(() => reply({ ok: true })); return true; }
+  if (msg && msg.type === 'poll') { upload().then(poll).then(() => reply({ ok: true })); return true; }
   return false;
 });
 
@@ -415,19 +282,15 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create('poll', { periodInMinutes: 5 });
   chrome.alarms.create('badge', { periodInMinutes: 1 });
   chrome.alarms.create('sched', { periodInMinutes: 10 });
-  chrome.alarms.create('queue', { periodInMinutes: 2 });
   poll();
   pollScheduled();
-  processQueue();
 });
 chrome.runtime.onStartup.addListener(() => { poll(); });
-// alarms are made on install/update; make sure the draft queue one exists whenever the worker starts
-chrome.alarms.get('queue', (a) => { if (!a) chrome.alarms.create('queue', { periodInMinutes: 2 }); });
+chrome.alarms.clear('queue');   // left by versions before 1.17.0 (the draft queue)
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'poll') upload().then(poll);
   if (a.name === 'badge') refreshBadge();
   if (a.name === 'sched') pollScheduled();
-  if (a.name === 'queue') processQueue();
 });
 chrome.notifications.onClicked.addListener(async () => {
   const { server } = await settings();

@@ -54,7 +54,7 @@
       <option value="image"<?= $kind === 'image' ? ' selected' : '' ?>>이미지만</option>
       <option value="xbad"<?= $kind === 'xbad' ? ' selected' : '' ?>>X 미지원만</option>
     </select>
-    <select class="input" name="origin" onchange="filterForm.submit()" title="수집 방식: 자동 = 수집기가 관심/아이돌 계정에서 가져온 영상, 수동 = 직접 가져온 것">
+    <select class="input" name="origin" onchange="filterForm.submit()" title="수집 방식: 자동 = 예전에 수집기가 가져온 영상, 수동 = 직접 가져온 것">
       <option value=""<?= $origin === '' ? ' selected' : '' ?>>자동+수동</option>
       <option value="manual"<?= $origin === 'manual' ? ' selected' : '' ?>>수동</option>
       <option value="auto"<?= $origin === 'auto' ? ' selected' : '' ?>>자동</option>
