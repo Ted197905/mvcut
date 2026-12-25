@@ -18,27 +18,9 @@ document.documentElement.dataset.mvcutXAvactor = '1';   // 배우 관리: one ac
 const orphan = () => !(chrome.runtime && chrome.runtime.id);
 const ack = (d, ok, error) => window.postMessage({ source: 'mvcut-ext', type: 'send-to-x-ack', ok, error: error || '', req: d.req || '' }, location.origin);
 
-// 게시물 정리: the page asks (start / stop), progress comes back from the X tab through the service worker
-chrome.runtime.onMessage.addListener((m) => {
-  if (m && m.type === 'x-purge-progress') window.postMessage({ source: 'mvcut-ext', ...m }, location.origin);
-});
-
 window.addEventListener('message', (e) => {
   if (e.source !== window || e.origin !== location.origin || orphan()) return;
   const d = e.data;
-  if (d && d.source === 'mvcut' && d.type === 'x-purge') {
-    try {
-      chrome.runtime.sendMessage({ type: 'x-purge', action: d.action === 'stop' ? 'stop' : 'start', job: String(d.job || ''), mode: d.mode,
-                                   handle: String(d.handle || ''), kinds: Array.isArray(d.kinds) ? d.kinds.map(String) : ['post', 'reply'],
-                                   from: Number(d.from) || 0, to: Number(d.to) || 0, query: String(d.query || '').slice(0, 500) })
-        .then((r) => { if (r && !r.ok) window.postMessage({ source: 'mvcut-ext', type: 'x-purge-progress', job: String(d.job || ''), done: true, status: 'error', error: r.error }, location.origin); })
-        .catch(() => {});
-    } catch (err) {
-      window.postMessage({ source: 'mvcut-ext', type: 'x-purge-progress', job: String(d.job || ''), done: true, status: 'error',
-                           error: '확장이 새로고침되어 이 페이지와 연결이 끊겼습니다. 페이지를 새로고침하세요.' }, location.origin);
-    }
-    return;
-  }
   if (d && d.source === 'mvcut' && d.type === 'avactor') {   // one actor from avdbs by name (1.16.0)
     const back = (o) => window.postMessage({ source: 'mvcut-ext', type: 'avactor-result', req: String(d.req || ''), ...o }, location.origin);
     try { chrome.runtime.sendMessage({ type: 'avactor', name: String(d.name || '') }).then((r) => back(r || { error: '응답 없음' })).catch((e) => back({ error: String(e.message || e) })); }

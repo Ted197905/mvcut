@@ -30,11 +30,8 @@ $routes->post('youtube/(:num)/delete', 'Youtube::delete/$1');
 
 // Chrome extension (token auth, no session/CSRF)
 $routes->get('xapi/status', 'XApi::status');
-$routes->post('xapi/posts', 'XApi::posts');
 $routes->post('xapi/import', 'XApi::import');
-$routes->post('xapi/scheduled', 'XApi::scheduled');
 $routes->get('xapi/jobs/(:num)', 'XApi::job/$1');
-$routes->post('xapi/purge/(:num)', 'XApi::purge/$1');
 $routes->get('xapi/devices', 'XApi::devices');
 $routes->post('xapi/devices/(:num)', 'XApi::device/$1');
 
@@ -43,23 +40,12 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->get('settings', 'Settings::index');
     $routes->post('settings/account', 'Settings::account');
     $routes->post('settings/auto', 'Settings::auto');
+    $routes->post('settings/telegram', 'Settings::telegram');
+    $routes->post('settings/token', 'Settings::token');
+    $routes->post('settings/device/(:num)', 'Settings::device/$1');
     $routes->post('settings/cookies/([a-z]+)', 'Settings::uploadCookie/$1');
     $routes->post('settings/cookies/([a-z]+)/delete', 'Settings::deleteCookie/$1');
 
-    $routes->get('xwatch', 'XWatchPage::index');
-    $routes->get('xwatch/panel', 'Library::xwatchFragment');
-    $routes->get('xwatch/checks', 'XWatchPage::checks');
-    $routes->post('xwatch/telegram', 'XWatchPage::telegram');
-    $routes->post('xwatch/settings', 'XWatchPage::save');
-    $routes->post('xwatch/token', 'XWatchPage::token');
-    $routes->post('xwatch/device/(:num)', 'XWatchPage::device/$1');
-    $routes->post('xwatch/check', 'XWatchPage::checkNow');
-    $routes->post('xwatch/posts/(:num)/delete', 'XWatchPage::deletePost/$1');
-    $routes->post('xwatch/purge', 'XWatchPage::purgeStart');
-    $routes->post('xwatch/purge/prefs', 'XWatchPage::purgePrefs');
-    $routes->post('xwatch/purge/(:num)', 'XWatchPage::purgeReport/$1');
-    $routes->get('xwatch/purge/(:num)', 'XWatchPage::purgeState/$1');
-    $routes->get('xwatch/purge/(:num)/log', 'XWatchPage::purgeLog/$1');
 
     $routes->get('keywords', 'Keywords::index');
     $routes->post('api/keywords', 'Keywords::create');

@@ -142,35 +142,11 @@
     <div class="empty" id="empty"><?= $total > 0 ? '조건에 맞는 항목이 없습니다.' : '아직 라이브러리가 비어 있습니다.' ?></div>
   <?php endif ?>
 </div>
-<?= view('xwatch/side', ['xw' => $xwatch]) ?>
 </main>
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
 <script>
-// X watch sidebar: refreshed every second while the tab is visible (one request at a time,
-// and the DOM is swapped only when the content changed, keeping the post list's scroll)
-(function () {
-  let busy = false, last = '';
-  setInterval(() => {
-    const side = document.getElementById('xwSide');
-    if (!side || document.hidden || busy) return;
-    busy = true;
-    fetch('<?= site_url('xwatch/panel') ?>', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-      .then((r) => r.ok ? r.text() : null)
-      .then((h) => {
-        if (!h || !h.trim() || h === last) return;
-        last = h;
-        const cur = document.getElementById('xwSide');
-        const top = cur.querySelector('.xw-box.xw-list')?.scrollTop || 0;
-        cur.outerHTML = h;
-        const list = document.querySelector('#xwSide .xw-box.xw-list');
-        if (list) list.scrollTop = top;
-      })
-      .catch(() => {})
-      .finally(() => { busy = false; });
-  }, 1000);
-})();
 
 (function () {
   const $ = (id) => document.getElementById(id);

@@ -15,7 +15,7 @@ use CodeIgniter\HTTP\ResponseInterface;
  */
 class ActionLogFilter implements FilterInterface
 {
-    private const NOISY = '#^(api/upload/chunk|xapi/posts|xapi/scheduled|xwatch/purge/\d+|ops/status|log/js|collect/log|api/jobs(/\d+)?)$#';
+    private const NOISY = '#^(api/upload/chunk|ops/status|log/js|api/jobs(/\d+)?)$#';
     private const SLOW_MS = 8000;
     private const SECRET = '/pass|token|cookie|secret|csrf|authorization/i';
 

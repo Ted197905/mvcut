@@ -67,7 +67,7 @@ $srcSum = $isImg
     <section class="xpost" id="xPost">
       <div class="xpost-head">
         <b>X 본문</b>
-        <span class="muted small" id="xSlot"><?= $nextSlot ? '다음 예약 슬롯 ' . esc(\App\Libraries\XWatch::kst($nextSlot, 'n/j H:i')) . ' (Send to X 때 작성창에 넣음)' : '예약 슬롯 없음 (X 관리에서 계정을 연결하면 초안 규칙대로 예약 시각을 넣습니다)' ?></span>
+        <span class="muted small" id="xSlot"><?= $nextSlot ? '다음 예약 슬롯 ' . esc(\App\Libraries\XWatch::kst($nextSlot, 'n/j H:i')) . ' (Send to X 때 작성창에 넣음)' : '예약 슬롯 없음' ?></span>
       </div>
       <?php if ($days): ?>
         <div class="xpost-day"><span class="muted small">게시 날짜</span>
@@ -262,7 +262,6 @@ $srcSum = $isImg
     </div>
 
     <aside>
-      <?= view('xwatch/side', ['xw' => $xwatch ?? null, 'compact' => true]) ?>
 
     </aside>
   </div>
@@ -271,20 +270,6 @@ $srcSum = $isImg
 
 <?= $this->section('scripts') ?>
 <script>
-// X watch status (top of the side column): refreshed every second like the library list
-(function () {
-  if (!document.getElementById('xwSide')) return;
-  let busy = false, last = '';
-  setInterval(() => {
-    if (document.hidden || busy) return;
-    busy = true;
-    fetch('<?= site_url('xwatch/panel?compact=1') ?>', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-      .then((r) => r.ok ? r.text() : null)
-      .then((h) => { if (h && h.trim() && h !== last) { last = h; document.getElementById('xwSide').outerHTML = h; } })
-      .catch(() => {})
-      .finally(() => { busy = false; });
-  }, 1000);
-})();
 (function () {
   const $ = (id) => document.getElementById(id);
   const csrf = MV.csrf();

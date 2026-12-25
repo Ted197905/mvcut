@@ -1,4 +1,4 @@
-# MV Cut 크롬 확장 (Send to X + X 계정 관리)
+# MV Cut 크롬 확장 (Send to X + SAVE)
 
 라이브러리 상세 화면의 "Send to X"를 누르면, X 새 글 작성 창을 열어 본문을 채우고 영상(또는 이미지)을 첨부한 상태까지 만들어 둡니다. 게시 버튼은 직접 누릅니다.
 
@@ -20,16 +20,15 @@
 
 ## 한계
 
-- X가 DOM 구조를 바꾸면 선택자(`div[data-testid^="tweetTextarea_"]`, `input[data-testid="fileInput"]`)를 고쳐야 합니다.
+- X가 화면 구조를 바꾸면 선택자(작성창의 `textarea`, `input[type="file"]`, 버튼 이름표)를 고쳐야 합니다.
 - 서명 링크는 30분 뒤 만료됩니다. 그 전에 작성 창이 열려 파일을 받습니다.
 - X의 업로드 제한(영상 길이·용량)을 넘는 파일은 작성 창에서 거부됩니다.
 
-## X 계정 관리 (1.1.0 추가)
+## 서버 연결
 
-- x.com을 볼 때 화면에 표시된 내 게시물을 기록해 MV Cut 서버(/xwatch)로 보냅니다. 추가 요청은 보내지 않습니다.
-- 팝업: 서치밴 검사 결과, 다음 게시 권장 시각, 최근 48시간 목록. 아이콘 배지(BAN / 남은 분), x.com 좌하단 상태 표시.
-- 설정(확장 옵션)에서 서버 주소와 /xwatch에서 발급한 토큰을 입력합니다.
-- 파일: sw.js(서비스 워커, background.js + bg.js 로드), hook.js·content.js(x.com 수집), popup.*, options.*, ui.css
+- 확장 옵션에서 서버 주소와, MV Cut 설정 > 크롬 확장 연결에서 발급한 키를 입력합니다.
+- 팝업: 연결 상태와 이 브라우저에서 켜 둔 동작. X 계정 관리(게시 기록, 서치밴 검사, 게시물 정리)는 1.18.0에서 없앴습니다.
+- 파일: sw.js(서비스 워커, background.js + bg.js 로드), popup.*, options.*, ui.css
 
 ## TikTok SAVE 버튼
 

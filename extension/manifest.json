@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MV Cut",
-  "version": "1.17.0",
-  "description": "MV Cut 라이브러리 영상을 X 작성 창에 올려 두고(Send to X), 내 X 게시 간격과 서치밴 검사 결과를 알려 주고, TikTok에서 SAVE 버튼으로 영상을 라이브러리에 담습니다.",
+  "version": "1.18.0",
+  "description": "MV Cut 라이브러리 영상을 X 작성 창에 올려 두고(Send to X), TikTok, YouTube, Instagram, X, Facebook에서 SAVE 버튼으로 게시물을 라이브러리에 담고, 품번 검색 페이지가 쓰는 정보를 읽어 줍니다.",
   "icons": {
     "16": "icon16.png",
     "48": "icon48.png",
@@ -11,9 +11,7 @@
   "permissions": [
     "storage",
     "alarms",
-    "notifications",
-    "scripting",
-    "cookies"
+    "scripting"
   ],
   "host_permissions": [
     "https://mvcut.blackout.kr/*",
@@ -33,7 +31,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "MV Cut X 관리"
+    "default_title": "MV Cut"
   },
   "options_page": "options.html",
   "content_scripts": [
@@ -52,29 +50,7 @@
         "https://twitter.com/*"
       ],
       "js": [
-        "hook.js"
-      ],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "matches": [
-        "https://x.com/*",
-        "https://twitter.com/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "run_at": "document_start"
-    },
-    {
-      "matches": [
-        "https://x.com/*",
-        "https://twitter.com/*"
-      ],
-      "js": [
-        "content-x.js",
-        "content-purge.js"
+        "content-x.js"
       ],
       "run_at": "document_idle"
     },

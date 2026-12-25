@@ -48,7 +48,6 @@ $I = [
   'library'  => '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   'youtube'  => '<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z"/>',
   'keywords' => '<path d="M5 9h14M5 15h14M10 4L8 20M16 4l-2 16"/>',
-  'xwatch'   => '<path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.700-7-5.400-7-10V6z"/><path d="M9 12l2.200 2.200L15.200 10"/>',
   'settings' => '<circle cx="12" cy="12" r="3"/><path d="M12 2.800v2.400M12 18.800v2.400M2.800 12h2.400M18.800 12h2.400M5.500 5.500l1.700 1.700M16.800 16.800l1.700 1.700M5.500 18.500l1.700-1.700M16.800 7.200l1.700-1.700"/>',
   'admin'    => '<circle cx="12" cy="8" r="3.500"/><path d="M5 20c.600-3.600 3.400-5.500 7-5.500s6.400 1.900 7 5.500"/>',
   'qwen'     => '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9.500 9.500h5v5h-5zM9 2.500v2.500M15 2.500v2.500M9 19v2.500M15 19v2.500M2.500 9H5M2.500 15H5M19 9h2.500M19 15h2.500"/>',
@@ -71,8 +70,6 @@ $link = static fn (string $path, string $key, string $label, string $cls, string
     <div class="nav-sec">수집</div>
     <?php if ($admin): ?><?= $link('avcode', 'avcode', '품번 검색', $on('avcode')) ?><?php endif ?>
     <?= $link('keywords', 'keywords', '키워드', $on('keywords')) ?>
-    <div class="nav-sec">X</div>
-    <?= $link('xwatch', 'xwatch', 'X 관리', $on('xwatch')) ?>
     <div class="nav-sec">시스템</div>
     <?= $link('settings', 'settings', '설정', $on('settings') ?: ($uri === 'account' ? ' active' : '')) ?>
     <?php if ($admin): ?>

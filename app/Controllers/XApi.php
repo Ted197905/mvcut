@@ -60,53 +60,12 @@ class XApi extends BaseController
         return $this->response->setStatusCode(401)->setJSON(['error' => 'invalid token']);
     }
 
-    /** POST /xapi/purge/{id} - 게시물 정리 progress from the extension's X tab (survives the page being closed) */
-    public function purge(int $id)
-    {
-        $w = $this->watch();
-        if (! $w) return $this->deny();
-        if ($r = $this->off($w, 'purge')) return $r;
-        $row = XWatch::purgeUpdate((int) $w['user_id'], $id, $this->request->getJSON(true) ?: []);
-        return $row ? $this->response->setJSON(['ok' => true, 'status' => $row['status']]) : $this->response->setStatusCode(404)->setJSON(['ok' => false]);
-    }
-
-    /** GET /xapi/status */
+    /** GET /xapi/status - the extension asks every 5 minutes: is the key good, which actions are on for this browser */
     public function status()
     {
         $w = $this->watch();
         if (! $w) return $this->deny();
-        return $this->response->setJSON(XWatch::status($w) + ['device' => $this->mine($w['device'])]);
-    }
-
-    /** POST /xapi/posts  {"posts":[{id,handle,time,kind,text,reply_to}]} */
-    public function posts()
-    {
-        $w = $this->watch();
-        if (! $w) return $this->deny();
-        if ($r = $this->off($w, 'posts')) return $r;
-        $body = json_decode((string) $this->request->getBody(), true);
-        $posts = is_array($body['posts'] ?? null) ? $body['posts'] : [];
-        // first contact: adopt the logged-in X account the extension reports
-        if ($w['handle'] === '' && ($viewer = XWatch::cleanHandle((string) ($body['viewer'] ?? ''))) !== '') {
-            XWatch::update((int) $w['user_id'], ['handle' => $viewer, 'next_check_at' => null]);
-            $w = XWatch::forUser((int) $w['user_id']) + ['device' => $w['device']];
-        }
-        $new = XWatch::savePosts($w, $posts);
-        return $this->response->setJSON(['saved' => $new] + XWatch::status($w) + ['device' => $this->mine($w['device'])]);
-    }
-
-    /** POST /xapi/scheduled  {"viewer": "...", "items":[{id,at,kind,text,media,thumb}]} - the full list, replaces the stored one. */
-    public function scheduled()
-    {
-        $w = $this->watch();
-        if (! $w) return $this->deny();
-        if ($r = $this->off($w, 'scheduled')) return $r;
-        $body = json_decode((string) $this->request->getBody(), true) ?: [];
-        if ($w['handle'] === '' || strcasecmp(XWatch::cleanHandle((string) ($body['viewer'] ?? '')), $w['handle']) !== 0) {
-            return $this->response->setStatusCode(409)->setJSON(['error' => '감시 중인 계정의 목록이 아닙니다.']);
-        }
-        $n = XWatch::saveScheduled($w, is_array($body['items'] ?? null) ? $body['items'] : []);
-        return $this->response->setJSON(['ok' => true, 'saved' => $n]);
+        return $this->response->setJSON(['now' => time(), 'device' => $this->mine($w['device'])]);
     }
 
     /**

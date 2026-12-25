@@ -18,7 +18,7 @@ class Cookies
         // server it gets every page answered with 403, so it is dropped on upload
         'tiktok'    => ['label' => 'TikTok',    'domains' => ['tiktok.com'], 'site' => 'https://www.tiktok.com/', 'session' => ['sessionid'], 'drop' => ['_waftokenid']],
         // a second X account used only by the X watch restriction checks (never the watched account)
-        'xprobe'    => ['label' => 'X 검사용 부계정', 'domains' => ['x.com', 'twitter.com'], 'site' => 'https://x.com/', 'session' => ['auth_token', 'ct0']],
+        'xprobe'    => ['label' => 'X 부계정 (가져오기 보조)', 'domains' => ['x.com', 'twitter.com'], 'site' => 'https://x.com/', 'session' => ['auth_token', 'ct0']],
     ];
 
     /** Cookies that carry the session; used for the expiry readout. */

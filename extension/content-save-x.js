@@ -124,7 +124,7 @@
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 })();
 
-// SAVE switched off for this browser (MV Cut > X 관리 > 크롬 확장 연결): the buttons are hidden
+// SAVE switched off for this browser (MV Cut > 설정 > 크롬 확장 연결): the buttons are hidden
 (() => {
   const apply = (d) => {
     const off = !!(d && d.features && d.features.save === false);

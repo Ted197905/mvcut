@@ -4,7 +4,7 @@ namespace App\Libraries;
 
 /**
  * When the next X post can go out: the account's posting grid (x_watch.slot_type) with the minimum gap and the
- * daily limit kept against what X already has scheduled and the last real post. Send to X (라이브러리) opens the
+ * daily limit kept against the slots it handed out before. Send to X (라이브러리) opens the
  * composer with this time set.
  */
 class Slots
@@ -64,18 +64,23 @@ class Slots
         return $out;
     }
 
-    /** Times (unix) already spoken for: X's own scheduled list, the last real post. */
+    /** Times (unix) already spoken for: the slots Send to X was given before (x_watch.scheduled: [{at}], see book()). */
     public static function taken(int $userId): array
     {
         $out = [];
-        $watch = XWatch::forUser($userId);
-        foreach (json_decode((string) ($watch['scheduled'] ?? ''), true) ?: [] as $i) {
+        foreach (json_decode((string) (XWatch::forUser($userId)['scheduled'] ?? ''), true) ?: [] as $i) {
             if (! empty($i['at'])) $out[] = (int) $i['at'];
         }
-        $tl = XWatch::timeline($watch, 6);
-        if (! empty($tl['last'])) $out[] = (int) $tl['last'];
         sort($out);
         return $out;
+    }
+
+    /** Send to X got this slot: the next one asked for is a different one. Slots more than a day old are dropped. */
+    public static function book(int $userId, int $slot): void
+    {
+        $keep = array_filter(self::taken($userId), static fn ($t) => $t > time() - 86400 && $t !== $slot);
+        $keep[] = $slot;
+        XWatch::update($userId, ['scheduled' => json_encode(array_map(static fn ($t) => ['at' => $t], array_values($keep)))]);
     }
 
     /** The first free grid slot (unix) at least LEAD_MIN ahead, keeping the account's minimum gap to everything taken. */

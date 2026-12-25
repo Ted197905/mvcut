@@ -73,6 +73,7 @@ class Media extends BaseController
         } catch (\Throwable $e) {
             \App\Libraries\AppLog::warn('library', 'send-to-x slot', $e->getMessage());
         }
+        if ($slot) \App\Libraries\Slots::book((int) $item['user_id'], $slot);   // the next Send to X gets a later one
         $at = $slot ? \App\Libraries\XWatch::kst($slot, 'n/j H:i') : '';
         \App\Libraries\AppLog::info('library', 'send-to-x', 'media ' . $id . ($at ? ' slot ' . $at : ' (no slot)'));
         return $this->response->setJSON([

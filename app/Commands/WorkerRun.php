@@ -4,7 +4,6 @@ namespace App\Commands;
 
 use App\Libraries\Cleanup;
 use App\Libraries\JobRunner;
-use App\Libraries\XWatch;
 use CodeIgniter\CLI\BaseCommand;
 use CodeIgniter\CLI\CLI;
 
@@ -34,7 +33,6 @@ class WorkerRun extends BaseCommand
             'status' => 'failed', 'error' => '워커가 재시작되어 중단됨 (재시도 가능)', 'finished_at' => date('Y-m-d H:i:s')]);
         if ($db->affectedRows() > 0) $log('marked ' . $db->affectedRows() . ' interrupted job(s) as failed');
         $nextCleanup = time() + 300;
-        $nextXWatch  = time() + 20;
         $lastImport  = ['platform' => '', 'at' => 0];
         while (true) {
             // 일시 정지(설정/상태 바) 중에는 새 작업을 받지 않는다; 돌던 작업은 끝까지 간다
@@ -68,15 +66,6 @@ class WorkerRun extends BaseCommand
                     }
                 } catch (\Throwable $e) {
                     $log('cleanup failed: ' . $e->getMessage());
-                }
-            }
-            // X watch restriction checks (every 10 minutes per account, probe/yuzurisa/banchecker by slot; "check now" sets the due time to now)
-            if (time() >= $nextXWatch) {
-                $nextXWatch = time() + 15;
-                try {
-                    XWatch::runDue($log);
-                } catch (\Throwable $e) {
-                    $log('xwatch failed: ' . $e->getMessage());
                 }
             }
             sleep($sleep);

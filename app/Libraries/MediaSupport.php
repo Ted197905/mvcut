@@ -105,7 +105,7 @@ class MediaSupport
     /**
      * yt-dlp with the platform's cookies. X: when x.com rejects the main account's cookies
      * ("Could not authenticate you" - logged out, or the file was exported from a logged-out tab),
-     * the X watch probe account's cookies are tried, since fetching media needs any login, not that one.
+     * the second X account's cookies (xprobe) are tried, since fetching media needs any login, not that one.
      */
     public static function ytdlpRun(array $args, string $platform, int $timeout, ?callable $onLine = null): array
     {
@@ -115,7 +115,7 @@ class MediaSupport
             && ($p = self::cookieFile('xprobe')) && $p !== $c) {
             $r = Ffmpeg::run([...$args, '--cookies', $p], $timeout);
             $r['fallback'] = 'xprobe';
-            if ($r['code'] !== 0) $r['stderr'] = "X 로그인 쿠키가 거부되어 검사용 부계정 쿠키로 다시 시도했습니다.\n" . $r['stderr'];
+            if ($r['code'] !== 0) $r['stderr'] = "X 로그인 쿠키가 거부되어 X 부계정 쿠키로 다시 시도했습니다.\n" . $r['stderr'];
         }
         // some public reels give yt-dlp an unparsable page when logged in but parse fine logged out
         if ($platform === 'facebook' && $c && $r['code'] !== 0 && str_contains($r['stderr'], 'Cannot parse data')) {
