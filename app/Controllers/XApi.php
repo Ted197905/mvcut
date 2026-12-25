@@ -108,6 +108,7 @@ class XApi extends BaseController
         // the post's video, unless the extension said the post has none (images only)
         if ($images === [] || ! empty($body['video'])) {
             $p = $base + ['index' => 1, 'post_order' => $order++];
+            if ($platform === 'threads' && $desc !== '') $p['description'] = $desc;   // the post's words as the page showed them (the server's own look at the post often has none)
             $ids[] = (int) $jobs->insert(['user_id' => $userId, 'type' => 'import',
                                           'params' => json_encode($p, JSON_UNESCAPED_UNICODE), 'status' => 'queued']);
         }

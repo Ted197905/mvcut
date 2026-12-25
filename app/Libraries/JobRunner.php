@@ -580,6 +580,11 @@ class JobRunner
                 throw new \RuntimeException('Threads 게시물에서 영상이나 사진을 찾지 못했습니다 (설정의 Threads 로그인 쿠키를 확인하세요).');
             }
             if (empty($p['description']) && trim((string) $rd['text']) !== '') $p['description'] = mb_substr(trim((string) $rd['text']), 0, 5000);
+            // no title came with the link: the page's own, else the first line of the post
+            if (trim((string) $p['title']) === '' && ($t = trim((string) $rd['title']) ?: trim((string) strtok((string) ($p['description'] ?? ''), "\n"))) !== '') {
+                $p['title'] = $t;
+                $this->media->update($mediaId, ['title' => MediaSupport::tidyTitle($t, 'threads import')]);
+            }
             $with = static function (array $p, string $u) use ($key, $rd): array {
                 $p[$key] = $u;
                 if ($key === 'video_url' && ! empty($rd['audio'][$u])) $p['audio_url'] = $rd['audio'][$u];
