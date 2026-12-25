@@ -16,18 +16,6 @@ $routes->get('session/expired', 'Auth::expired');
 $routes->get('share/(:num)/(:num)/([a-f0-9]{64})', 'Media::share/$1/$2/$3');
 $routes->get('actorimg/(\d+)\.jpg', 'Avcode::actorimg/$1');   // actress photos for NFO files (Plex reads them without a login)
 
-// YouTube downloads + subtitles + summary: public, no login
-$routes->get('youtube', 'Youtube::index');
-$routes->post('youtube', 'Youtube::add');
-$routes->get('youtube/(:num)', 'Youtube::show/$1');
-$routes->get('youtube/(:num)/status', 'Youtube::status/$1');
-$routes->get('youtube/(:num)/file', 'Youtube::file/$1');
-$routes->get('youtube/(:num)/thumb', 'Youtube::thumb/$1');
-$routes->get('youtube/(:num)/sub/([\w.-]+)\.(vtt|srt|txt)', 'Youtube::sub/$1/$2/$3');
-$routes->post('youtube/(:num)/analyze', 'Youtube::analyze/$1');
-$routes->post('youtube/(:num)/retry', 'Youtube::retry/$1');
-$routes->post('youtube/(:num)/delete', 'Youtube::delete/$1');
-
 // Chrome extension (token auth, no session/CSRF)
 $routes->get('xapi/status', 'XApi::status');
 $routes->post('xapi/import', 'XApi::import');
@@ -47,18 +35,6 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->post('settings/cookies/([a-z]+)/delete', 'Settings::deleteCookie/$1');
 
 
-    $routes->get('keywords', 'Keywords::index');
-    $routes->post('api/keywords', 'Keywords::create');
-    $routes->post('api/keywords/seed', 'Keywords::seed');
-    $routes->post('api/keywords/collapse-all', 'Keywords::collapseAll');
-    $routes->post('api/keywords/reorder', 'Keywords::reorder');
-    $routes->post('api/keywords/(:num)', 'Keywords::update/$1');
-    $routes->post('api/keywords/(:num)/collapse', 'Keywords::collapse/$1');
-    $routes->post('api/keywords/(:num)/delete', 'Keywords::delete/$1');
-    $routes->get('keywords/(:num)/image/(:segment)', 'Keywords::image/$1/$2');
-    $routes->post('api/keywords/(:num)/image', 'Keywords::imageUpload/$1');
-    $routes->post('api/keywords/(:num)/image/crop', 'Keywords::imageCrop/$1');
-    $routes->post('api/keywords/(:num)/image/delete', 'Keywords::imageDelete/$1');
 
     $routes->get('library', 'Library::index');
     $routes->post('library/upload', 'Library::upload');

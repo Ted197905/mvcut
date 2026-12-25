@@ -48,7 +48,6 @@ class JobRunner
                 'convert' => $this->runConvert($job, $log),
                 'proxy'   => $this->runProxy($job, $log),
                 'import'  => $this->xReady($job, $this->runImport($job, $log), $log),
-                'youtube' => $this->runYoutube($job, $log),
                 'autosub' => $this->runAutosub($job, $log),
                 default   => throw new \RuntimeException('unknown job type ' . $job['type']),
             };
@@ -543,28 +542,6 @@ class JobRunner
         // with the original gone the " - MP4" suffix says nothing: keep the post's own title
         $this->media->update($cj['result_media_id'], ['title' => $m['title']]);
         return (int) $cj['result_media_id'];
-    }
-
-    /** /youtube page: params {yt_id, step?: "analyze"}; the yt_videos row carries the state, so no media id results. */
-    private function runYoutube(array $job, callable $log): ?int
-    {
-        $p = json_decode($job['params'], true) ?: [];
-        $id = (int) ($p['yt_id'] ?? 0);
-        $tool = new YouTubeTool();
-        if (($p['step'] ?? '') === 'analyze') {
-            $videos = new \App\Models\YtVideoModel();
-            $videos->update($id, ['status' => 'analyzing']);
-            try {
-                $tool->analyze($id, $log);
-                $videos->update($id, ['status' => 'ready']);
-            } catch (\Throwable $e) {
-                $videos->update($id, ['status' => 'ready', 'error' => mb_substr($e->getMessage(), 0, 2000)]);
-                throw $e;
-            }
-            return null;
-        }
-        $tool->fetch($id, $log);
-        return null;
     }
 
     private function runImport(array $job, callable $log): int

@@ -46,8 +46,6 @@ $on    = static fn (string ...$p) => array_filter($p, static fn ($x) => str_star
 $ic = static fn (string $d) => '<svg class="ni" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
 $I = [
   'library'  => '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
-  'youtube'  => '<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z"/>',
-  'keywords' => '<path d="M5 9h14M5 15h14M10 4L8 20M16 4l-2 16"/>',
   'settings' => '<circle cx="12" cy="12" r="3"/><path d="M12 2.800v2.400M12 18.800v2.400M2.800 12h2.400M18.800 12h2.400M5.500 5.500l1.700 1.700M16.800 16.800l1.700 1.700M5.500 18.500l1.700-1.700M16.800 7.200l1.700-1.700"/>',
   'admin'    => '<circle cx="12" cy="8" r="3.500"/><path d="M5 20c.600-3.600 3.400-5.500 7-5.500s6.400 1.900 7 5.500"/>',
   'qwen'     => '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9.500 9.500h5v5h-5zM9 2.500v2.500M15 2.500v2.500M9 19v2.500M15 19v2.500M2.500 9H5M2.500 15H5M19 9h2.500M19 15h2.500"/>',
@@ -66,10 +64,7 @@ $link = static fn (string $path, string $key, string $label, string $cls, string
   <div class="nav-links" id="navLinks">
   <?php if ($uid): ?>
     <?= $link('library', 'library', '라이브러리', $on('library', 'edit', 'media')) ?>
-    <?= $link('youtube', 'youtube', 'YouTube', $on('youtube')) ?>
-    <div class="nav-sec">수집</div>
-    <?php if ($admin): ?><?= $link('avcode', 'avcode', '품번 검색', $on('avcode')) ?><?php endif ?>
-    <?= $link('keywords', 'keywords', '키워드', $on('keywords')) ?>
+    <?php if ($admin): ?><div class="nav-sec">수집</div><?= $link('avcode', 'avcode', '품번 검색', $on('avcode')) ?><?php endif ?>
     <div class="nav-sec">시스템</div>
     <?= $link('settings', 'settings', '설정', $on('settings') ?: ($uri === 'account' ? ' active' : '')) ?>
     <?php if ($admin): ?>
@@ -84,7 +79,6 @@ $link = static fn (string $path, string $key, string $label, string $cls, string
       <form method="post" action="<?= site_url('logout') ?>"><?= csrf_field() ?><button class="linkbtn" type="submit" title="로그아웃" aria-label="로그아웃"><?= $ic($I['out']) ?><span>로그아웃</span></button></form>
     </div>
   <?php else: ?>
-    <a href="<?= site_url('youtube') ?>" class="<?= trim($on('youtube')) ?>">YouTube</a>
     <a href="<?= site_url('login') ?>" class="<?= trim($on('login')) ?>">로그인</a>
     <a class="nav-cta" href="<?= site_url('register') ?>">시작하기</a>
   <?php endif ?>
