@@ -568,6 +568,31 @@ class JobRunner
         if (! empty($p['video_url'])) {
             return $this->importVideo($job, $mediaId, $dir, $p, $log);
         }
+        // Threads: yt-dlp does not read it and its player hands out blob: addresses, so the headless browser (signed in
+        // with the registered cookies) opens the post. Every video of the post is taken, or every picture when it has
+        // no video: this job gets the first, the others get jobs of their own with the address found.
+        if ($platform === 'threads') {
+            $rd = MediaSupport::render((string) $p['url'], 45);
+            $key = $rd && $rd['videos'] ? 'video_url' : 'image_url';
+            $list = $rd ? ($rd['videos'] ?: $rd['images']) : [];
+            if (! $list) {
+                $this->media->delete($mediaId); @rmdir($dir);
+                throw new \RuntimeException('Threads 게시물에서 영상이나 사진을 찾지 못했습니다 (설정의 Threads 로그인 쿠키를 확인하세요).');
+            }
+            if (empty($p['description']) && trim((string) $rd['text']) !== '') $p['description'] = mb_substr(trim((string) $rd['text']), 0, 5000);
+            $with = static function (array $p, string $u) use ($key, $rd): array {
+                $p[$key] = $u;
+                if ($key === 'video_url' && ! empty($rd['audio'][$u])) $p['audio_url'] = $rd['audio'][$u];
+                return $p;
+            };
+            foreach (array_slice($list, 1, 19) as $k => $u) {
+                $this->jobs->insert(['user_id' => $job['user_id'], 'type' => 'import', 'status' => 'queued',
+                    'params' => json_encode($with(['index' => $k + 2, 'post_order' => $k + 1] + $p, $u), JSON_UNESCAPED_UNICODE)]);
+            }
+            $log('threads: ' . count($list) . ' ' . ($key === 'video_url' ? 'video(s)' : 'image(s)') . ' found in the headless browser');
+            $p = $with($p, $list[0]);
+            return $key === 'video_url' ? $this->importVideo($job, $mediaId, $dir, $p, $log) : $this->importImage($job, $mediaId, $dir, $p, $log);
+        }
         $args = [$bin, '--no-warnings', '--no-playlist', '--playlist-items', (string) $idx, '--socket-timeout', '30', '--retries', '3',
                  '-f', $platform === 'tiktok' ? 'b' : 'bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b', '--merge-output-format', 'mp4', '--no-mtime', '--write-info-json',
                  '-o', $dir . '/original.%(ext)s', '--print', 'after_move:filepath', '--print', 'title'];
