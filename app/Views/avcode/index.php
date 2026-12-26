@@ -141,7 +141,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div class="avc-refs" id="avcLinks" style="margin:10px 10px 2px"></div>
   </div>
   <div class="avc-box avc-copy" id="nfoBox" hidden>
-    <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우와, 위에서 체크한 항목을 넣습니다 (나머지는 그대로) <span class="avc-st" id="nfoSt"></span> <button class="btn secondary" type="button" id="nfoRe">파일 다시 검색</button> <label style="cursor:pointer;white-space:nowrap" title="배우 관리의 LTX 배우를 목록과 NFO에 넣음"><input type="checkbox" id="nfoLtx"> LTX</label></h3>
+    <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우와, 위에서 체크한 항목을 넣습니다 (체크를 뺀 항목은 NFO에서 빠짐) <span class="avc-st" id="nfoSt"></span> <button class="btn secondary" type="button" id="nfoRe">파일 다시 검색</button> <label style="cursor:pointer;white-space:nowrap" title="배우 관리의 LTX 배우를 목록과 NFO에 넣음"><input type="checkbox" id="nfoLtx"> LTX</label></h3>
     <div class="nfo-actors" id="nfoMatched" style="margin:0 0 6px"></div>
     <div id="nfoFiles"></div>
   </div>
@@ -290,6 +290,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     copyRows(); nfoKeep();
   });
   // the ticked rows as NFO elements (a row without a value is left out)
+  // the elements of the rows not ticked: they are taken out of the NFO
+  const nfoDrop = () => { const f = []; for (const k in NFOF) if (!nfoOn[k]) f.push(...NFOF[k]); return f; };
   const nfoFields = () => { const f = {}; for (const k in NFOF) if (nfoOn[k] && rows[k]) NFOF[k].forEach(el => { f[el] = rows[k]; }); return f; };
   $('avcRows').addEventListener('click', async ev => {
     const b = ev.target.closest('.avc-row');
@@ -641,7 +643,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const f = vfiles[+b.dataset.save];
     f.note = '저장 중...'; paintNfo();
     try {
-      const body = { file: f.file, fields: nfoFields() };
+      const body = { file: f.file, fields: nfoFields(), drop: nfoDrop() };
       if (matched.length) body.actors = matched.map(a => ({ name: a.name, thumb: a.thumb }));   // none matched: the actors in the file stay
       const j = await api(U.nfo, body);
       vfiles.filter(x => x === f || (f.split && x.nfo_show === f.nfo_show)).forEach(x => { x.actors = j.actors; x.info = j.info; x.nfo = true; });

@@ -938,6 +938,9 @@ class Avcode extends BaseController
         // premiered, plot, director; sorttitle is Kodi's name, whether Plex reads it is not known)
         // <edition>: written here for a day (the code), Plex does not read it from an NFO and the user wants it out again
         foreach (iterator_to_array($root->childNodes) as $n) if ($n->nodeName === 'edition') $root->removeChild($n);
+        // the rows not ticked on the page: their elements go out of the file (the title then falls back to the code, below)
+        $drop = array_intersect(self::NFO_FIELDS, array_map('strval', (array) ($in['drop'] ?? [])));
+        foreach (iterator_to_array($root->childNodes) as $n) if (in_array($n->nodeName, $drop, true)) $root->removeChild($n);
         foreach (self::NFO_FIELDS as $k) {
             $v = trim((string) (($in['fields'] ?? [])[$k] ?? ''));
             if ($v === '') continue;
