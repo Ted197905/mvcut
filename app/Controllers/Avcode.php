@@ -980,8 +980,7 @@ class Avcode extends BaseController
     /**
      * Plex showed the title tag inside the video ("maxJAV.com") in place of the NFO's title (2026-12-26). A video that
      * carries a title, comment or artist tag is copied without its global tags (streams as they are, no re-encoding)
-     * to "<name>.notag.part" beside it and put in its place, in the background. The file's time is kept where the
-     * system lets php's user set it (on the Windows drives it does not: touch fails there, 2026-12-26, and the time becomes now).
+     * to "<name>.notag.part" beside it and put in its place, in the background (the file's time becomes now).
      * The page follows it with GET avcode/tags. The outcome also goes to writable/logs/avcode-tags.log.
      */
     /** the title, comment and artist tags inside a video: [[name, value], ...] */
@@ -1003,7 +1002,7 @@ class Avcode extends BaseController
         $log = escapeshellarg(WRITEPATH . 'logs/avcode-tags.log');
         $v = escapeshellarg($video); $q = escapeshellarg($part);
         $sh = 'ffmpeg -nostdin -y -v error -i ' . $v . ' -map 0:v -map 0:a? -map 0:s? -c copy -map_metadata -1 -f ' . $fmt . ' ' . $q . ' 2>> ' . $log
-            . ' && { touch -r ' . $v . ' ' . $q . ' 2> /dev/null; mv -f ' . $q . ' ' . $v . ' 2>> ' . $log . '; }'
+            . ' && mv -f ' . $q . ' ' . $v . ' 2>> ' . $log
             . '; rc=$?; [ $rc -eq 0 ] || rm -f ' . $q . '; echo "$(date "+%F %T") rc=$rc ' . str_replace(['"', '$', '`', '\\'], '', $video) . '" >> ' . $log;
         shell_exec('setsid nohup sh -c ' . escapeshellarg($sh) . ' > /dev/null 2>&1 &');
         self::store('tagjobs', array_values(array_unique(array_merge(self::tagJobPaths(), [$video]))));
