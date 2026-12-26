@@ -694,7 +694,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('lbFound').textContent = q ? (found.length ? found.length + '종 있음' : '파일 없음') : '';
     $('lbAz').innerHTML = `<button type="button" data-az="" class="${lbS.az ? '' : 'on'}">전체</button>` +
       [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ#'].filter(l => has.has(l)).map(l => `<button type="button" data-az="${l}" class="${lbS.az === l ? 'on' : ''}">${l}</button>`).join('');
-    $('lbSize').querySelectorAll('button').forEach(x => x.classList.toggle('on', +x.dataset.n === lbS.n));
+    $('lbSize').querySelectorAll('button[data-n]').forEach(x => x.classList.toggle('on', +x.dataset.n === lbS.n));
     // the page numbers near the current one, with the first and the last
     const nums = [...new Set([0, pages - 1, ...[-3, -2, -1, 0, 1, 2, 3].map(d => lbS.page + d)])].filter(i => i >= 0 && i < pages).sort((x, y) => x - y);
     const pg = pages < 2 ? '' : `<button type="button" data-pg="${lbS.page - 1}" ${lbS.page ? '' : 'disabled'}>이전</button>` +
