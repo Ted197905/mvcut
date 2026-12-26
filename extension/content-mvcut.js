@@ -30,7 +30,7 @@ window.addEventListener('message', (e) => {
   if (d && d.source === 'mvcut' && d.type === 'avcode') {
     const back = (o) => window.postMessage({ source: 'mvcut-ext', type: 'avcode-result', req: String(d.req || ''), ...o }, location.origin);
     try {
-      chrome.runtime.sendMessage({ type: 'avcode', code: String(d.code || ''), only: String(d.only || '') }).then((r) => {
+      chrome.runtime.sendMessage({ type: 'avcode', code: String(d.code || ''), only: String(d.only || ''), r18: d.r18 === true }).then((r) => {
         const m = (r && r.missav) || { error: '응답 없음' };
         if (m.html) {   // parsed here (the service worker has no DOMParser): title, description, "label: value" rows
           const doc = new DOMParser().parseFromString(m.html, 'text/html');
@@ -41,8 +41,8 @@ window.addEventListener('message', (e) => {
             if (x && !(x[1] in info)) info[x[1]] = x[2];
           });
           const title = ((doc.querySelector('h1') || {}).textContent || '').trim() || meta('og:title');
-          back({ missav: { url: m.url, title, description: meta('og:description'), info, found: !!(title || Object.keys(info).length) }, avdbs: (r && r.avdbs) || null });
-        } else back({ missav: m, avdbs: (r && r.avdbs) || null });
+          back({ missav: { url: m.url, title, description: meta('og:description'), info, found: !!(title || Object.keys(info).length) }, avdbs: (r && r.avdbs) || null, r18: (r && r.r18) || null });
+        } else back({ missav: m, avdbs: (r && r.avdbs) || null, r18: (r && r.r18) || null });
       }).catch((e) => back({ missav: { error: String(e.message || e) }, avdbs: null }));
     } catch (err) { back({ missav: { error: '확장이 새로고침되어 연결이 끊겼습니다. 페이지를 새로고침하세요.' }, avdbs: null }); }
     return;

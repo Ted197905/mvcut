@@ -86,6 +86,20 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!r.ok) return { error: 'HTTP ' + r.status + (/Just a moment|cf-chl|challenge-platform/.test(html) ? ' (확인 화면: 크롬에서 missav를 한 번 연 뒤 다시 검색)' : '') };
       return { url: r.url, html: html.slice(0, 800000) };
     };
+    // r18.dev: the server gets Cloudflare's check page since 2026-12-26, this browser does not. Asked for only when the
+    // server could not read it (msg.r18); a check page shown to this browser too is reported as it is.
+    const r18 = async () => {
+      const get = async (u) => {
+        const r = await fetch(u, { credentials: 'include' });
+        const t = await r.text();
+        if (!r.ok) return { error: 'HTTP ' + r.status + (/Just a moment|cf-chl|challenge-platform/.test(t) ? ' (확인 화면: 크롬에서 r18.dev를 한 번 연 뒤 다시 검색)' : '') };
+        try { return JSON.parse(t); } catch (e) { return { error: 'r18.dev가 JSON이 아닌 답을 줌' }; }
+      };
+      let d = await get('https://r18.dev/videos/vod/movies/detail/-/dvd_id=' + encodeURIComponent(code) + '/json');
+      if (d.error || !d.content_id) return d;
+      const c = await get('https://r18.dev/videos/vod/movies/detail/-/combined=' + encodeURIComponent(d.content_id) + '/json');
+      return c.error ? d : Object.assign(d, c);
+    };
     const avdbs = async () => {
       const AV = 'https://www.avdbs.com', kw = encodeURIComponent(code.replace(/-/g, '').toLowerCase());   // "SONE-720" finds nothing there, "sone720" does
       const opt = { credentials: 'include' };
@@ -116,8 +130,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return { url, search, cast, info, people, count: new Set(hits.map((m) => m[1])).size };
     };
     const safe = (f) => f().catch((e) => ({ error: String((e && e.message) || e) }));
-    // only: 'avdbs' (폴더 NFO asks for the cast alone, 1.14.2)
-    Promise.all([msg.only === 'avdbs' ? null : safe(missav), safe(avdbs)]).then(([m, a]) => reply({ ok: true, missav: m, avdbs: a }));
+    // only: 'avdbs' (the cast alone, 1.14.2), 'r18' (r18.dev alone, for a record kept with its refusal, 1.20.0)
+    Promise.all([msg.only ? null : safe(missav), msg.only === 'r18' ? null : safe(avdbs), msg.r18 ? safe(r18) : null]).then(([m, a, r]) => reply({ ok: true, missav: m, avdbs: a, r18: r }));
     return true;
   }
   // fallback path: some pages block the content script's own fetch

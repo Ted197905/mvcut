@@ -111,7 +111,6 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 .fd-row { display: flex; gap: 10px; align-items: center; font-size: 14px; padding: 4px 0; }
 .fd-row button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 13px; text-decoration: underline; }
 .nfo-actor button { border: 0; background: none; color: var(--label2); cursor: pointer; font-size: 16px; }
-.avc-frames iframe { width: 100%; height: 640px; border: 0; border-radius: 10px; background: #fff; }
 </style>
 <main class="avc">
   <h1>품번 검색</h1>
@@ -300,7 +299,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   });
 
   // missav and avdbs through the Chrome extension (1.14.0+): the server cannot read either. Resolves null without it.
-  function viaExt(code, only) {
+  function viaExt(code, only, r18) {
     if (document.documentElement.dataset.mvcutXAvcode !== '1') return Promise.resolve(null);
     return new Promise(done => {
       const req = Math.random().toString(36).slice(2);
@@ -311,8 +310,18 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       };
       const t = setTimeout(() => { window.removeEventListener('message', got); done({ missav: { error: '확장 응답 없음 (30초)' }, avdbs: null }); }, 30000);
       window.addEventListener('message', got);
-      window.postMessage({ source: 'mvcut', type: 'avcode', req, code, only: only || '' }, location.origin);
+      window.postMessage({ source: 'mvcut', type: 'avcode', req, code, only: only || '', r18: r18 === true }, location.origin);
     });
+  }
+
+  // "HTTP 404" is r18.dev's own answer (no such work); anything else is a refusal or a failure
+  const r18Refused = d => !!(d.r18 && d.r18.error && d.r18.error !== 'HTTP 404' && !/없는 계열/.test(d.r18.error));
+  // what the extension read from r18.dev goes to the server, which keeps it like its own reading (and the cover)
+  async function r18Put(d, x) {
+    if (!x || !x.r18) return;
+    if (x.r18.error) { d.r18 = { error: x.r18.error }; return; }
+    try { const j = await api('<?= site_url('avcode/r18') ?>', { code: d.code, raw: x.r18 }); d.r18 = j.r18; d.frames = j.frames; d.covers = j.covers; }
+    catch (e) { d.r18 = { error: 'r18.dev 내용을 저장하지 못함: ' + e.message }; }
   }
 
   function original(d) {
@@ -404,10 +413,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (d.saved) {   // searched before: shown from the record, the sites are not asked again
       x = d.avdbs || (d.missav && d.missav.url) ? { missav: d.missav, avdbs: d.avdbs || null } : null;
       $('avcSt').textContent = d.code + ' · 저장된 기록 (' + d.saved_at + ')';
+      if (r18Refused(d)) await r18Put(d, await viaExt(d.code, 'r18', true));   // kept with r18.dev's refusal: asked again through this browser
     } else {
       $('avcSt').textContent = d.code + ' · missav / avdbs 읽는 중...';
-      x = await viaExt(d.code);
+      // r18.dev refused the server (Cloudflare's check page, 403): this browser reads it instead (extension 1.20.0+)
+      x = await viaExt(d.code, '', r18Refused(d));
       $('avcSt').textContent = d.code + (x ? '' : ' · 크롬 확장 없음: missav / avdbs 생략');
+      await r18Put(d, x);
       // into the record without the photos themselves (the server keeps those as the actors' files); x keeps them for the match below
       if (x) api('<?= site_url('avcode/record') ?>', { code: d.code, missav: x.missav, avdbs: x.avdbs && { ...x.avdbs, people: (x.avdbs.people || []).map(({ img, ...p }) => p) } }).catch(() => {});
     }
@@ -422,9 +434,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('avcLinks').innerHTML = links.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`).join('');
     const google = f => f[0].startsWith('Google');   // only links, for reference, under the cover editor
     $('avcRefs').innerHTML = d.frames.filter(google).map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)} 이미지 검색</a>`).join('');
-    $('avcFrames').innerHTML = d.frames.filter(f => !google(f)).map(([t, u, frame]) =>
-      `<div class="avc-box"><h3>${esc(t)} <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></h3>` +
-      (frame === false ? '' : `<iframe loading="lazy" referrerpolicy="no-referrer" src="<?= site_url('avcode/proxy') ?>?url=${encodeURIComponent(u)}"></iframe>`) + '</div>').join('');
+    // the other pages as links only (r18.dev's page was framed through the server until it began to get a check page)
+    $('avcFrames').innerHTML = d.frames.filter(f => !google(f)).map(([t, u]) =>
+      `<div class="avc-box"><h3>${esc(t)} <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></h3></div>`).join('');
     $('avcJa').textContent = original(d);
     cover(d.covers || {}, d.code);
     const r = d.r18 || {}, m = d.missav || {}, mi = m.info || {}, ai = (av && av.info) || {};
@@ -741,6 +753,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
         lbLeft(j.left);
         if (!lb.filling || !j.left) break;
         // r18.dev answers 429 when asked too fast: one code every 3 seconds, and 3 minutes off when it refuses
+        if (j.blocked) { $('lbSt').textContent = 'r18.dev가 서버 요청에 확인 화면(HTTP 403)을 보내서 자동 수집을 멈췄습니다. 품번마다 "수집"은 크롬 확장으로 됩니다.'; break; }
         if (j.wait) $('lbSt').textContent = 'r18.dev가 요청을 거절함 (' + j.wait + '): 3분 뒤 다시 시도';
         for (let t = j.wait ? 180 : 3; t > 0 && lb.filling; t--) await new Promise(r => setTimeout(r, 1000));
         if (!lb.filling) break;

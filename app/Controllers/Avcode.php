@@ -14,8 +14,6 @@ class Avcode extends BaseController
     private const MISSAV = 'https://missav123.com/dm285/ja/%s';
     private const R18_DVD = 'https://r18.dev/videos/vod/movies/detail/-/dvd_id=%s/json';
     private const R18_COMBINED = 'https://r18.dev/videos/vod/movies/detail/-/combined=%s/json';
-    /** hosts /avcode/proxy may fetch (it must not be an open proxy) */
-    private const PROXY_HOSTS = ['r18.dev'];
     private const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
     /** missav info rows, in page order */
     private const LABELS = ['配信開始日', '品番', 'タイトル', '女優', '男優', 'ジャンル', 'シリーズ', 'メーカー', '監督', 'レーベル'];
@@ -97,9 +95,10 @@ class Avcode extends BaseController
         return $d;
     }
 
-    private function r18(string $code): array
+    /** $raw: r18.dev's JSON as the extension read it in the browser (the server itself gets Cloudflare's check page since 2026-12-26) */
+    private function r18(string $code, ?array $raw = null): array
     {
-        $d = self::r18data($code);
+        $d = $raw ?? self::r18data($code);
         if (isset($d['error'])) return $d;
         // field names differ between endpoints: keep every *_ja value and every value written in kana/kanji
         $ja = [];
@@ -172,7 +171,7 @@ class Avcode extends BaseController
         $r18Page = 'https://r18.dev/videos/vod/movies/detail/-/' . (! empty($r18['content_id']) ? 'id=' . rawurlencode((string) $r18['content_id']) : "dvd_id=$e") . '/';
         $data = [
             'frames' => [
-                ['r18.dev', $r18Page],
+                ['r18.dev', $r18Page, false],
                 ['Google "' . $code . '"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode('"' . $code . '"'), false],   // false: link only (Google Images needs its own scripts and origin, the proxy shows nothing)
                 ['Google "' . $code . ' cover"', 'https://www.google.com/search?tbm=isch&q=' . rawurlencode($code . ' cover'), false],
             ],
@@ -181,20 +180,43 @@ class Avcode extends BaseController
         ];
         $old = $row ? (json_decode((string) $row['data'], true) ?: []) : [];
         foreach (['checks', 'manual', 'ltx'] as $k) if (isset($old[$k])) $data[$k] = $old[$k];   // a fresh search keeps the ticks
-        // r18.dev's cover is kept here
-        $ext = $row['cover_auto'] ?? '';
-        $url = (string) ($r18['cover'] ?? '');
-        if (preg_match('#^https://pics\.dmm\.co\.jp/[\w./-]+\.(jpe?g|png|webp)$#i', $url)) {
-            [$st, $body] = self::get($url);
-            $e2 = $st === 200 ? (self::IMG_EXT[(string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($body)] ?? '') : '';
-            if ($e2 !== '') {
-                if (! is_dir(WRITEPATH . 'avcovers')) mkdir(WRITEPATH . 'avcovers', 0775, true);
-                foreach (glob(WRITEPATH . 'avcovers/' . $code . '-auto.*') ?: [] as $old) @unlink($old);
-                if (file_put_contents(self::coverFile($code, 'auto', $e2), $body) !== false) $ext = $e2;
-            }
-        }
+        $ext = self::coverKeep($code, (string) ($r18['cover'] ?? ''), (string) ($row['cover_auto'] ?? ''));
         $set = ['data' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'cover_auto' => $ext, 'updated_at' => gmdate('Y-m-d H:i:s')];
         return $set;
+    }
+
+    /** r18.dev's cover (a picture on DMM's host) is kept as a file: the extension of the file kept, $was when nothing new came */
+    private static function coverKeep(string $code, string $url, string $was): string
+    {
+        if (! preg_match('#^https://pics\.dmm\.co\.jp/[\w./-]+\.(jpe?g|png|webp)$#i', $url)) return $was;
+        [$st, $body] = self::get($url);
+        $ext = $st === 200 ? (self::IMG_EXT[(string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($body)] ?? '') : '';
+        if ($ext === '') return $was;
+        if (! is_dir(WRITEPATH . 'avcovers')) mkdir(WRITEPATH . 'avcovers', 0775, true);
+        foreach (glob(WRITEPATH . 'avcovers/' . $code . '-auto.*') ?: [] as $old) @unlink($old);
+        return file_put_contents(self::coverFile($code, 'auto', $ext), $body) !== false ? $ext : $was;
+    }
+
+    /**
+     * POST /avcode/r18 JSON {code, raw} - r18.dev's answer read by the extension in the user's browser, for a code the
+     * server could not read itself. Goes into the code's record like the server's own; returns the record.
+     */
+    public function r18put()
+    {
+        $in = $this->request->getJSON(true) ?: [];
+        $code = self::code((string) ($in['code'] ?? ''));
+        $raw = $in['raw'] ?? null;
+        $db = db_connect();
+        $row = $db->table('av_codes')->where('code', $code)->get()->getRowArray();
+        if (! $row || ! is_array($raw) || isset($raw['error']) || strlen((string) json_encode($raw)) > 400000) return $this->response->setStatusCode(400)->setJSON(['error' => '기록이 없거나 받은 내용이 올바르지 않습니다']);
+        session_write_close();
+        $r18 = $this->r18($code, $raw);
+        $d = json_decode((string) $row['data'], true) ?: [];
+        $d['r18'] = $r18;
+        if (! empty($r18['content_id']) && isset($d['frames'][0])) $d['frames'][0] = ['r18.dev', 'https://r18.dev/videos/vod/movies/detail/-/id=' . rawurlencode((string) $r18['content_id']) . '/', false];
+        $db->table('av_codes')->where('id', $row['id'])->update(['data' => json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'cover_auto' => self::coverKeep($code, (string) ($r18['cover'] ?? ''), (string) $row['cover_auto']), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        return $this->response->setJSON(self::recordOut($db->table('av_codes')->where('id', $row['id'])->get()->getRowArray()));
     }
 
     /** POST /avcode/record JSON {code, missav?, avdbs?, checks?} - what the extension read, and which rows are ticked for the NFO, go into the code's record */
@@ -262,25 +284,6 @@ class Avcode extends BaseController
         $dst = $t['poster'];
         if (! @copy($f->getTempName(), $dst)) return $this->response->setStatusCode(500)->setJSON(['error' => '포스터를 쓸 수 없습니다: ' . self::win($dst)]);
         return $this->response->setJSON(['ok' => true, 'poster' => self::win($dst)]);
-    }
-
-    /** GET /avcode/proxy?url= - fetched here so X-Frame-Options / CSP of the site do not reach the iframe */
-    public function proxy()
-    {
-        $url = (string) $this->request->getGet('url');
-        $allowed = static fn (string $u): bool => (bool) preg_match('#^https://#i', $u) && array_filter(self::PROXY_HOSTS,
-            static fn ($h) => ($host = strtolower((string) parse_url($u, PHP_URL_HOST))) === $h || str_ends_with($host, '.' . $h));
-        if (! $allowed($url)) return $this->response->setStatusCode(400)->setBody('허용되지 않은 주소');
-        session_write_close();
-        [$st, $html, $final, $err] = self::get($url);
-        if (! $allowed($final)) return $this->response->setStatusCode(400)->setBody('허용되지 않은 주소로 넘어감');   // a redirect left the list
-        // the page's scripts must not run as this site (they would act with the admin's login): opaque origin; no popups (avdbs and Google opened tabs by themselves)
-        $this->response->setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-forms');
-        if ($html === '') return $this->response->setStatusCode(502)->setBody('가져오기 실패: ' . esc($err ?: "HTTP $st"));
-        $html = preg_replace('#<meta[^>]+http-equiv=["\']?Content-Security-Policy[^>]*>#i', '', $html);
-        $base = '<base href="' . esc($final, 'attr') . '" target="_blank">';
-        $html = preg_match('#<head\b[^>]*>#i', $html) ? preg_replace('#(<head\b[^>]*>)#i', '$1' . $base, $html, 1) : $base . $html;
-        return $this->response->setStatusCode($st ?: 200)->setContentType('text/html; charset=UTF-8')->setBody($html);
     }
 
     /** GET /avcode/image?url= - the cover from DMM's picture host, served from here so the page's canvas may crop and save it */
@@ -1226,7 +1229,7 @@ class Avcode extends BaseController
             $r18 = str_starts_with($code, 'FC2') ? ['error' => 'r18.dev에 없는 계열'] : $this->r18($code);
             // only "no such work" (404) is an answer to keep; 429 (too many requests) and the like are tried again later
             if (isset($r18['error']) && ! in_array($r18['error'], ['HTTP 404', 'r18.dev에 없는 계열'], true)) {
-                return $this->response->setJSON(['done' => [], 'wait' => $r18['error'], 'left' => (int) $db->query("SELECT COUNT(DISTINCT f.code) n $q")->getRow()->n]);
+                return $this->response->setJSON(['done' => [], 'wait' => $r18['error'], 'blocked' => $r18['error'] === 'HTTP 403', 'left' => (int) $db->query("SELECT COUNT(DISTINCT f.code) n $q")->getRow()->n]);
             }
             $set = $this->gather($code, null, false, $r18);
             $now = gmdate('Y-m-d H:i:s');
