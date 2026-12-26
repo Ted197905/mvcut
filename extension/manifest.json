@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MV Cut",
-  "version": "1.20.0",
+  "version": "1.20.1",
   "description": "MV Cut 라이브러리 영상을 X 작성 창에 올려 두고(Send to X), TikTok, YouTube, Instagram, X, Facebook, Threads에서 SAVE 버튼으로 게시물을 라이브러리에 담고, 품번 검색 페이지가 쓰는 정보를 읽어 줍니다.",
   "icons": {
     "16": "icon16.png",

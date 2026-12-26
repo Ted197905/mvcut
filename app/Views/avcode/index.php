@@ -413,7 +413,6 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (d.saved) {   // searched before: shown from the record, the sites are not asked again
       x = d.avdbs || (d.missav && d.missav.url) ? { missav: d.missav, avdbs: d.avdbs || null } : null;
       $('avcSt').textContent = d.code + ' · 저장된 기록 (' + d.saved_at + ')';
-      if (r18Refused(d)) await r18Put(d, await viaExt(d.code, 'r18', true));   // kept with r18.dev's refusal: asked again through this browser
     } else {
       $('avcSt').textContent = d.code + ' · missav / avdbs 읽는 중...';
       // r18.dev refused the server (Cloudflare's check page, 403): this browser reads it instead (extension 1.20.0+)

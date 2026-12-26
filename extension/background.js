@@ -86,13 +86,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!r.ok) return { error: 'HTTP ' + r.status + (/Just a moment|cf-chl|challenge-platform/.test(html) ? ' (확인 화면: 크롬에서 missav를 한 번 연 뒤 다시 검색)' : '') };
       return { url: r.url, html: html.slice(0, 800000) };
     };
-    // r18.dev: the server gets Cloudflare's check page since 2026-12-26, this browser does not. Asked for only when the
-    // server could not read it (msg.r18); a check page shown to this browser too is reported as it is.
+    // r18.dev: the server gets Cloudflare's check page since 2026-12-26. Asked for here only when the server could not
+    // read it (msg.r18). Seen the same day: this request gets the check page too (a tab opened by hand does not);
+    // it is reported as it is, not worked around.
     const r18 = async () => {
       const get = async (u) => {
         const r = await fetch(u, { credentials: 'include' });
         const t = await r.text();
-        if (!r.ok) return { error: 'HTTP ' + r.status + (/Just a moment|cf-chl|challenge-platform/.test(t) ? ' (확인 화면: 크롬에서 r18.dev를 한 번 연 뒤 다시 검색)' : '') };
+        if (!r.ok) return { error: 'HTTP ' + r.status + (/Just a moment|cf-chl|challenge-platform/.test(t) ? ' (r18.dev가 확인 화면을 보냄: 이 브라우저의 요청도 받지 않음)' : '') };
         try { return JSON.parse(t); } catch (e) { return { error: 'r18.dev가 JSON이 아닌 답을 줌' }; }
       };
       let d = await get('https://r18.dev/videos/vod/movies/detail/-/dvd_id=' + encodeURIComponent(code) + '/json');
