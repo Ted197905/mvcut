@@ -141,7 +141,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <div class="avc-refs" id="avcLinks" style="margin:10px 10px 2px"></div>
   </div>
   <div class="avc-box avc-copy" id="nfoBox" hidden>
-    <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우와, 위에서 체크한 항목을 넣습니다 (체크를 뺀 항목은 NFO에서 빠짐) <span class="avc-st" id="nfoSt"></span> <button class="btn secondary" type="button" id="nfoRe">파일 다시 검색</button> <label style="cursor:pointer;white-space:nowrap" title="배우 관리의 LTX 배우를 목록과 NFO에 넣음"><input type="checkbox" id="nfoLtx"> LTX</label></h3>
+    <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우와, 위에서 체크한 항목을 넣습니다 (체크를 뺀 항목은 NFO에서 빠짐) <span class="avc-st" id="nfoSt"></span> <button class="btn secondary" type="button" id="nfoRe">파일 다시 검색</button> <label style="cursor:pointer;white-space:nowrap" title="영상 파일 안의 title / comment / artist 태그 (Plex가 NFO 제목 대신 보여 줌). NFO 저장 때 태그 없는 파일로 다시 씀 (mp4, mov, mkv)"><input type="checkbox" id="nfoTags" checked> 내부 태그 삭제</label> <label style="cursor:pointer;white-space:nowrap" title="배우 관리의 LTX 배우를 목록과 NFO에 넣음"><input type="checkbox" id="nfoLtx"> LTX</label></h3>
     <div class="nfo-actors" id="nfoMatched" style="margin:0 0 6px"></div>
     <div id="nfoFiles"></div>
   </div>
@@ -554,7 +554,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 
 
   // ---- NFO: the searched code's videos (looked up in the registered folders) get the matched actors of the server's list
-  const U = { files: '<?= site_url('avcode/files') ?>', match: '<?= site_url('avcode/actors/match') ?>', nfo: '<?= site_url('avcode/nfo') ?>', parts: '<?= site_url('avcode/parts') ?>',
+  const U = { files: '<?= site_url('avcode/files') ?>', match: '<?= site_url('avcode/actors/match') ?>', nfo: '<?= site_url('avcode/nfo') ?>', tags: '<?= site_url('avcode/tags') ?>', parts: '<?= site_url('avcode/parts') ?>',
               folders: '<?= site_url('avcode/folders') ?>', actors: '<?= site_url('avcode/actors') ?>', save: '<?= site_url('avcode/actors/save') ?>', image: '<?= site_url('avcode/actors/image') ?>' };
   const api = async (url, body) => {
     const r = await fetch(url, body === undefined ? { headers: hdr() } : { method: 'POST', headers: hdr(), body: JSON.stringify(body) });
@@ -588,7 +588,23 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       (f.nfo ? `<div class="avc-st" style="margin-top:4px">${esc(f.nfo_show || '')}${f.split ? ' · 포스터 ' + esc(tail(f.poster_show)) : ''}</div>` +
         `<div class="nfo-info"><b>배우</b><span>${f.actors.length ? esc(f.actors.map(a => a.name + (a.thumb ? '' : ' (사진 없음)')).join(', ')) : '없음'}</span>` +
         (f.info || []).map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('') + `</div>`
-        : f.why ? '' : `<div class="avc-st" style="margin-top:4px">NFO 없음: "NFO 추가"를 누르면 ${f.split ? `모든 파트가 같이 쓰는 ${esc(tail(f.nfo_show))}(폴더 이름)를 폴더에` : `${esc(tail(f.nfo_show))} 파일을 영상 옆에`} 만듭니다</div>`) + `</div>`).join('');
+        : f.why ? '' : `<div class="avc-st" style="margin-top:4px">NFO 없음: "NFO 추가"를 누르면 ${f.split ? `모든 파트가 같이 쓰는 ${esc(tail(f.nfo_show))}(폴더 이름)를 폴더에` : `${esc(tail(f.nfo_show))} 파일을 영상 옆에`} 만듭니다</div>`) +
+      parts.map(x => (x.tags || []).length || x.tagst ? `<div class="avc-st" style="margin-top:4px">${parts.length > 1 ? esc(tail(x.show)) + ' · ' : ''}내부 태그: ` +
+        `${(x.tags || []).length ? esc(x.tags.map(([k, v]) => k + ' "' + v + '"').join(', ')) : '없음'}${x.tagst ? ` · <b>${esc(x.tagst)}</b>` : ''}</div>` : '').join('') + `</div>`).join('');
+  }
+  // the copy without the tags runs on the server: its progress under the file until it ends
+  async function tagWatch(f) {
+    if (f.tagT) return;
+    f.tagT = true; f.tagst = '태그 없는 파일로 복사 중 0%'; paintNfo();
+    for (;;) {
+      await new Promise(r => setTimeout(r, 2000));
+      if (!vfiles.includes(f)) break;   // another search took the list
+      let j; try { j = await api(U.tags + '?file=' + encodeURIComponent(f.file)); } catch (e) { f.tagst = '진행 확인 실패: ' + e.message; break; }
+      if (j.run) { f.tagst = '태그 없는 파일로 복사 중 ' + j.pct + '%'; paintNfo(); continue; }
+      f.tags = j.tags; f.tagst = j.tags.length ? '내부 태그 삭제 실패 (원본 그대로)' : '내부 태그 삭제 완료';
+      break;
+    }
+    f.tagT = false; if (vfiles.includes(f)) paintNfo();
   }
   // "LTX": the actor of that name in 배우 관리 joins the matched actors, and so the NFO
   async function ltxAdd() {
@@ -609,7 +625,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     try {
       const [m, f] = await Promise.all([api(U.match, { cast, jp, people }), api(U.files + '?q=' + encodeURIComponent(code))]);
       if (rows.code !== code) return;   // another search came in between
-      matched = m.actors || []; vfiles = f.files || [];
+      matched = m.actors || []; vfiles = f.files || []; vfiles.filter(x => x.tagrun).forEach(tagWatch);
       paintNfo();
       nfoFound(f, code);
       if ($('nfoLtx').checked) ltxAdd();   // as kept with this code's record
@@ -625,7 +641,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('nfoRe').disabled = true; $('nfoSt').textContent = '폴더 다시 읽는 중...';
     try {
       const f = await api(U.files + '?fresh=1&q=' + encodeURIComponent(code));
-      if (rows.code === code) { vfiles = f.files || []; paintNfo(); nfoFound(f, code); }
+      if (rows.code === code) { vfiles = f.files || []; vfiles.filter(x => x.tagrun).forEach(tagWatch); paintNfo(); nfoFound(f, code); }
     } catch (e) { $('nfoSt').textContent = '실패: ' + e.message; }
     $('nfoRe').disabled = false;
   });
@@ -643,11 +659,14 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const f = vfiles[+b.dataset.save];
     f.note = '저장 중...'; paintNfo();
     try {
-      const body = { file: f.file, fields: nfoFields(), drop: nfoDrop(), tags: true };   // tags: the title tag inside the video goes too
+      const body = { file: f.file, fields: nfoFields(), drop: nfoDrop(), tags: $('nfoTags').checked };   // tags: the title tag inside the video goes too
       if (matched.length) body.actors = matched.map(a => ({ name: a.name, thumb: a.thumb }));   // none matched: the actors in the file stay
       const j = await api(U.nfo, body);
       vfiles.filter(x => x === f || (f.split && x.nfo_show === f.nfo_show)).forEach(x => { x.actors = j.actors; x.info = j.info; x.nfo = true; });
-      f.note = '저장됨' + (Object.keys(body.fields).length ? ' (항목 ' + Object.keys(body.fields).join(', ') + ')' : ' (배우만)') + (j.tags ? ' · ' + j.tags : '');
+      f.note = '저장됨' + (Object.keys(body.fields).length ? ' (항목 ' + Object.keys(body.fields).join(', ') + ')' : ' (배우만)');
+      f.tags = j.tags || [];
+      vfiles.filter(x => (j.tagrun || []).includes(x.file)).forEach(tagWatch);
+      if (!(j.tagrun || []).includes(f.file) && f.tags.length && $('nfoTags').checked) f.tagst = '내부 태그를 지우지 못함 (mp4 / mov / mkv만 가능, 또는 디스크 공간 부족)';
       if ($('avcPoster').checked) {   // the cover as cut, beside the video
         const blob = await coverBlob();
         if (!blob) f.note += ' · 포스터 없음: 표지 이미지가 없습니다';

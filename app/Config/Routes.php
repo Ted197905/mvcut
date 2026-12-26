@@ -109,6 +109,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('', 'Avcode::index');
         $routes->get('search', 'Avcode::search');
         $routes->post('r18', 'Avcode::r18put');
+        $routes->get('tags', 'Avcode::tags');
         $routes->get('image', 'Avcode::image');
         $routes->post('record', 'Avcode::record');
         $routes->get('history', 'Avcode::history');
