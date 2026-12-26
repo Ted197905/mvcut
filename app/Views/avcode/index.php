@@ -643,11 +643,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const f = vfiles[+b.dataset.save];
     f.note = '저장 중...'; paintNfo();
     try {
-      const body = { file: f.file, fields: nfoFields(), drop: nfoDrop() };
+      const body = { file: f.file, fields: nfoFields(), drop: nfoDrop(), tags: true };   // tags: the title tag inside the video goes too
       if (matched.length) body.actors = matched.map(a => ({ name: a.name, thumb: a.thumb }));   // none matched: the actors in the file stay
       const j = await api(U.nfo, body);
       vfiles.filter(x => x === f || (f.split && x.nfo_show === f.nfo_show)).forEach(x => { x.actors = j.actors; x.info = j.info; x.nfo = true; });
-      f.note = '저장됨' + (Object.keys(body.fields).length ? ' (항목 ' + Object.keys(body.fields).join(', ') + ')' : ' (배우만)');
+      f.note = '저장됨' + (Object.keys(body.fields).length ? ' (항목 ' + Object.keys(body.fields).join(', ') + ')' : ' (배우만)') + (j.tags ? ' · ' + j.tags : '');
       if ($('avcPoster').checked) {   // the cover as cut, beside the video
         const blob = await coverBlob();
         if (!blob) f.note += ' · 포스터 없음: 표지 이미지가 없습니다';

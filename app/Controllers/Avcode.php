@@ -969,7 +969,36 @@ class Avcode extends BaseController
         }
         $doc->encoding = 'UTF-8';
         if (@file_put_contents($nfo, $doc->saveXML()) === false) return $this->response->setStatusCode(500)->setJSON(['error' => 'NFO를 쓸 수 없습니다: ' . self::win($nfo)]);
-        return $this->response->setJSON(['ok' => true, 'nfo' => self::win($nfo), 'actors' => self::nfoRead($nfo)[1], 'info' => self::nfoInfo($nfo)]);
+        return $this->response->setJSON(['ok' => true, 'nfo' => self::win($nfo), 'actors' => self::nfoRead($nfo)[1], 'info' => self::nfoInfo($nfo),
+            'tags' => empty($in['tags']) ? '' : self::tagsStrip($file)]);
+    }
+
+    /** containers whose tags are taken out, with ffmpeg's name for each */
+    private const TAG_FMT = ['mp4' => 'mp4', 'm4v' => 'mp4', 'mov' => 'mov', 'mkv' => 'matroska'];
+
+    /**
+     * Plex showed the title tag inside the video ("maxJAV.com") in place of the NFO's title (2026-12-26). A video that
+     * carries a title, comment or artist tag is copied without its global tags (streams as they are, no re-encoding)
+     * to "<name>.notag.part" beside it and put in its place, in the background; the file's time stays.
+     * Returns what was done, for the page. The outcome goes to writable/logs/avcode-tags.log.
+     */
+    private static function tagsStrip(string $video): string
+    {
+        $fmt = self::TAG_FMT[strtolower(pathinfo($video, PATHINFO_EXTENSION))] ?? '';
+        $tags = (string) shell_exec('ffprobe -v error -show_entries format_tags=title,comment,artist -of default=nw=1 ' . escapeshellarg($video) . ' 2>/dev/null');
+        if (! preg_match_all('/^TAG:(\w+)=(.+)$/m', $tags, $m)) return '';
+        $found = implode(', ', array_map(fn ($k, $v) => $k . ' "' . mb_substr(trim($v), 0, 40) . '"', $m[1], $m[2]));
+        if ($fmt === '') return '내부 태그 있음 (' . $found . '): 이 형식은 지우지 않습니다';
+        $part = $video . '.notag.part';
+        if (is_file($part)) return '내부 태그 삭제가 이미 진행 중입니다';
+        if (@disk_free_space(dirname($video)) < filesize($video) * 1.05) return '내부 태그 있음 (' . $found . '): 디스크 공간이 모자라 지우지 않았습니다';
+        $log = escapeshellarg(WRITEPATH . 'logs/avcode-tags.log');
+        $v = escapeshellarg($video); $q = escapeshellarg($part);
+        $sh = 'ffmpeg -nostdin -y -v error -i ' . $v . ' -map 0:v -map 0:a? -map 0:s? -c copy -map_metadata -1 -f ' . $fmt . ' ' . $q . ' 2>> ' . $log
+            . ' && touch -r ' . $v . ' ' . $q . ' && mv -f ' . $q . ' ' . $v . ' 2>> ' . $log
+            . '; rc=$?; [ $rc -eq 0 ] || rm -f ' . $q . '; echo "$(date "+%F %T") rc=$rc ' . str_replace(['"', '$', '`', '\\'], '', $video) . '" >> ' . $log;
+        shell_exec('setsid nohup sh -c ' . escapeshellarg($sh) . ' > /dev/null 2>&1 &');
+        return '내부 태그 삭제 시작 (' . $found . '): 백그라운드에서 파일을 다시 씁니다';
     }
 
     /**
