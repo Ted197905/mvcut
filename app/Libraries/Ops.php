@@ -48,7 +48,8 @@ class Ops
             $jobs[] = ['id' => (int) $j['id'], 'type' => $j['type'], 'progress' => (int) $j['progress'], 'mine' => (int) $j['user_id'] === $userId,
                        'since' => $j['started_at'] ? $now - strtotime($j['started_at']) : null];
         }
-        return ['parts' => $parts, 'models' => $models, 'jobs' => $jobs, 'paused' => self::paused()];
+        // 품번 검색: videos being copied without their inside tags (started by "NFO 수정")
+        return ['parts' => $parts, 'models' => $models, 'jobs' => $jobs, 'paused' => self::paused(), 'tagjobs' => \App\Controllers\Avcode::tagJobs()];
     }
 
     /** ['since' => unix] while 일시 정지 is on, null otherwise. */

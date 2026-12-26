@@ -34,6 +34,7 @@
         + ' <button data-unload="' + esc(m.name) + '" title="메모리에서 내리기 (쓰는 작업이 켜져 있으면 다시 올라옴)">&times;</button></span>'));
       j.jobs.forEach((x) => html.push('<span class="ops-chip"><b>작업</b> #' + x.id + ' ' + esc(x.type) + ' ' + x.progress + '%'
         + (x.mine ? ' <button data-job="' + x.id + '" title="작업 취소">&times;</button>' : '') + '</span>'));
+      (j.tagjobs || []).forEach((x) => html.push('<span class="ops-chip"><b>내부 태그 삭제</b> ' + esc(x.name) + ' 복사 중 ' + x.pct + '%</span>'));
       const off = j.parts.filter((p) => !p.on).map((p) => p.label);
       if (j.paused) html.unshift('<span class="ops-chip off"><b>일시 정지 중</b> ' + hhmm(j.paused.since) + '부터 · 재개하면 멈춘 곳부터 이어서 합니다</span>');
       else if (off.length) html.push('<span class="ops-chip off">꺼짐: ' + esc(off.join(', ')) + '</span>');
@@ -41,7 +42,7 @@
       pauseBtn.classList.toggle('on', !!j.paused);
       bar.classList.toggle('paused', !!j.paused);
       chips.innerHTML = html.join('') || '<span class="muted">실행 중인 자동 작업 없음</span>';
-      dot.classList.toggle('on', j.jobs.length > 0);
+      dot.classList.toggle('on', j.jobs.length > 0 || (j.tagjobs || []).length > 0);
       panel.innerHTML = '<div class="ops-grid">' + j.parts.map((p) => '<label class="ops-row' + (p.on ? '' : ' is-off') + '"><input type="checkbox" data-sw="' + p.name + '"' + (p.on ? ' checked' : '') + '>'
         + '<span class="ops-g">' + esc(p.group) + '</span><b>' + esc(p.label) + '</b><span class="muted">' + esc(p.about) + '</span>'
         + '<span class="ops-st">' + (p.on ? '켜짐' : '꺼짐') + '</span></label>').join('') + '</div>';

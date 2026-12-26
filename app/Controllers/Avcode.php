@@ -1005,7 +1005,21 @@ class Avcode extends BaseController
             . ' && touch -r ' . $v . ' ' . $q . ' && mv -f ' . $q . ' ' . $v . ' 2>> ' . $log
             . '; rc=$?; [ $rc -eq 0 ] || rm -f ' . $q . '; echo "$(date "+%F %T") rc=$rc ' . str_replace(['"', '$', '`', '\\'], '', $video) . '" >> ' . $log;
         shell_exec('setsid nohup sh -c ' . escapeshellarg($sh) . ' > /dev/null 2>&1 &');
+        self::store('tagjobs', array_values(array_unique(array_merge(self::tagJobPaths(), [$video]))));
         return true;
+    }
+
+    /** the videos whose copy without tags is running (the ones started here whose ".notag.part" is still there) */
+    private static function tagJobPaths(): array
+    {
+        return array_values(array_filter(self::store('tagjobs'), static fn ($v) => is_string($v) && is_file($v . '.notag.part')));
+    }
+
+    /** for the bar at the bottom of every page (Ops::status): [['name' => file name, 'pct' => 0-99], ...] */
+    public static function tagJobs(): array
+    {
+        clearstatcache();
+        return array_map(static fn ($v) => ['name' => basename($v), 'pct' => min(99, (int) floor(100 * @filesize($v . '.notag.part') / max(1, (int) @filesize($v))))], self::tagJobPaths());
     }
 
     /** GET /avcode/tags?file= -> the tags inside the video now, and how far the copy without them is (percent of the size) */
