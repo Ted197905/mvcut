@@ -1157,6 +1157,7 @@ class Avcode extends BaseController
             foreach (array_chunk($rows, 500) as $c) $db->table('av_files')->insertBatch($c);
             $db->transComplete();
             self::store('lib', ['scanned' => time(), 'nocode' => $nocode]);
+            self::subIndex(true);
         }
         $info = [];
         foreach ($db->query('SELECT c.code, c.data, c.ko FROM av_codes c WHERE c.code IN (SELECT code FROM av_files)')->getResultArray() as $r) {
@@ -1167,9 +1168,11 @@ class Avcode extends BaseController
                 'find' => implode(' ', array_merge(array_column($act, 'kana'), array_column($act, 'romaji'))),
                 'r18' => ! isset($d['r18']['error']), 'more' => isset($d['avdbs']['cast']) || ! isset($d['missav']['error']), 'ko' => strlen((string) $r['ko']) > 5];
         }
+        $subs = self::subIndex();
         $codes = [];
         foreach ($db->table('av_files')->orderBy('code')->orderBy('part')->get()->getResultArray() as $f) {
-            $codes[$f['code']] ??= ['code' => $f['code'], 'files' => [], 'info' => $info[$f['code']] ?? null];
+            $codes[$f['code']] ??= ['code' => $f['code'], 'files' => [], 'info' => $info[$f['code']] ?? null,
+                                    'subs' => array_map([self::class, 'win'], $subs['files'][$f['code']] ?? [])];
             $codes[$f['code']]['files'][] = ['show' => self::win($f['path']), 'size' => (int) $f['size'], 'part' => $f['part']];
         }
         uksort($codes, 'strnatcasecmp');
@@ -1178,7 +1181,35 @@ class Avcode extends BaseController
         $m = self::store('lib');
         return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $dirs), 'exclude' => array_map([self::class, 'win'], self::store('dupexclude')),
             'scanned' => isset($m['scanned']) ? date('m-d H:i', $m['scanned']) : '', 'nocode' => $m['nocode'] ?? 0, 'codes' => array_values($codes),
-            'left' => count($codes) - count($info)]);
+            'left' => count($codes) - count($info),
+            'sub' => ['folders' => array_map([self::class, 'win'], self::SUB_DIRS), 'files' => array_sum(array_map('count', $subs['files'])), 'codes' => count($subs['files'])]]);
+    }
+
+    private const SUB_DIRS = ['/mnt/s/자막 모음'];   // the subtitle collection matched against 품번 관리 (user, 2026-12-26)
+    private const SUB_EXT  = ['smi', 'srt', 'ass', 'ssa', 'vtt', 'sub'];
+
+    /**
+     * The subtitle files of SUB_DIRS by product code (the same code rule as the videos): ['built' => time,
+     * 'files' => [code => [paths]]]. Kept in a file; read again by 폴더 스캔 or when there is none yet.
+     */
+    private static function subIndex(bool $fresh = false): array
+    {
+        $ix = self::store('subs');
+        if (! $fresh && isset($ix['built'])) return $ix;
+        $files = [];
+        foreach (self::SUB_DIRS as $dir) {
+            if (! is_dir($dir)) continue;
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
+            $it->setMaxDepth(6);
+            foreach ($it as $f) {
+                if (! $f->isFile() || ! in_array(strtolower($f->getExtension()), self::SUB_EXT, true)) continue;
+                $k = self::nameCode($f->getBasename('.' . $f->getExtension()));
+                if ($k !== null) $files[$k[0]][] = $f->getPathname();
+            }
+        }
+        foreach ($files as &$l) sort($l, SORT_NATURAL | SORT_FLAG_CASE);
+        unset($l);
+        return self::store('subs', ['built' => time(), 'files' => $files]);
     }
 
     /** POST /avcode/lib/fill - r18.dev for a few of the scanned codes that have no record yet (the page calls it until none is left) */

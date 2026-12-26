@@ -25,6 +25,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 [data-body][hidden] { display: none; }
 .avc-nfo textarea { width: min(720px, 100%); font: inherit; font-size: 14px; padding: 8px 12px; border: 1px solid var(--separator); border-radius: 10px; background: var(--bg-elev); color: var(--label); }
 .lb-r .dp-f { grid-template-columns: 1fr auto auto auto auto auto; }
+.lb-sub { font-size: 12px; color: #1f8a3b; overflow-wrap: anywhere; padding: 1px 0; }
 .lb-az { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; color: var(--label2); margin: 6px 0; }
 .lb-az button { border: 1px solid var(--separator); background: none; color: inherit; border-radius: 6px; min-width: 28px; padding: 3px 7px; cursor: pointer; font-size: 13px; }
 .lb-az button.on { background: var(--blue); border-color: var(--blue); color: #fff; } .lb-az button:disabled { opacity: .35; cursor: default; }
@@ -187,7 +188,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       <span class="avc-st" id="lbFound"></span>
     </div>
     <div class="lb-az" id="lbAz"></div>
-    <div class="lb-az" id="lbSize">표시 <button type="button" data-n="50">50</button><button type="button" data-n="100">100</button><button type="button" data-n="500">500</button><button type="button" data-n="0">전체</button></div>
+    <div class="lb-az" id="lbSize">표시 <button type="button" data-n="50">50</button><button type="button" data-n="100">100</button><button type="button" data-n="500">500</button><button type="button" data-n="0">전체</button> <button type="button" id="lbSub" title="자막 폴더에 같은 품번의 자막이 있는 것만 보기">자막</button></div>
     <div class="lb-az lb-pg"></div>
     <div id="lbList"></div>
     <div class="lb-az lb-pg"></div>
@@ -677,11 +678,12 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   const lb = { codes: [], filling: false };
   const flat = v => String(v).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^([A-Z]+)0+(\d{3,})$/, '$1$2');   // "abw-0296" = "ABW296"
   // what is shown is remembered in this browser: the words searched, the letter, how many per page, the page
-  const lbS = Object.assign({ q: '', az: '', n: 500, page: 0 }, (() => { try { return JSON.parse(localStorage.getItem('avcLib')) || {}; } catch (e) { return {}; } })());
+  const lbS = Object.assign({ q: '', az: '', n: 500, page: 0, sub: false }, (() => { try { return JSON.parse(localStorage.getItem('avcLib')) || {}; } catch (e) { return {}; } })());
   $('lbQ').value = lbS.q;
   const lbPaint = () => {
     const q = lbS.q = $('lbQ').value.trim(), qf = flat(q), ql = q.toLowerCase();
-    const found = !q ? lb.codes : lb.codes.filter(c => (qf.length > 1 && flat(c.code).includes(qf)) || c.hay.includes(ql));
+    const found = (!q ? lb.codes : lb.codes.filter(c => (qf.length > 1 && flat(c.code).includes(qf)) || c.hay.includes(ql))).filter(c => !lbS.sub || c.subs.length);   // "자막": only the codes a subtitle file was found for
+    $('lbSub').classList.toggle('on', !!lbS.sub);
     const first = c => /^[A-Z]/.test(c.code) ? c.code[0] : '#';
     const has = new Set(found.map(first));
     if (lbS.az && !has.has(lbS.az)) lbS.az = '';
@@ -704,11 +706,12 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       return `<div class="lb-r" data-g="${esc(c.code)}"><span><a data-code="${esc(c.code)}">${esc(c.code)}</a>${i && i.ko ? '<span class="tag">번역</span>' : ''}</span>` +
         `<span class="t">${i ? esc(i.title || (i.r18 ? '' : 'r18.dev에 없음')) : '정보 없음'} <span class="a">${i ? esc((i.cast.length ? i.cast : i.jp).join(', ')) : ''}</span></span>` +
         `<span><button type="button" data-merge title="체크한 파일을 하나의 mkv로 (wmv, avi는 H.264로 변환)">병합/변환</button> <button type="button" data-get="${esc(c.code)}">${i && i.more ? '다시 수집' : '수집'}</button></span>` +
-        `<span></span><span class="f">${c.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-find>검색</button><button type="button" data-ren>이름 변경</button><button type="button" data-del="${esc(f.show)}">삭제</button><input type="checkbox" data-sel title="병합/변환할 파일"></div>`).join('')}</span></div>`;
+        `<span></span><span class="f">${c.files.map(f => `<div class="dp-f"><span>${esc(f.show)}</span><span>${f.part ? '분할 ' + esc(f.part) + ' · ' : ''}${size(f.size)}</span><button type="button" data-find>검색</button><button type="button" data-ren>이름 변경</button><button type="button" data-del="${esc(f.show)}">삭제</button><input type="checkbox" data-sel title="병합/변환할 파일"></div>`).join('')}${c.subs.map(x => `<div class="lb-sub">자막 · ${esc(x)}</div>`).join('')}</span></div>`;
     }).join('');
   };
   document.querySelector('[data-body="lib"]').addEventListener('click', ev => {
     const az = ev.target.closest('[data-az]'), n = ev.target.closest('[data-n]'), pg = ev.target.closest('[data-pg]');
+    if (ev.target.closest('#lbSub')) { lbS.sub = !lbS.sub; lbS.page = 0; lbPaint(); return; }
     if (!az && !n && !pg) return;
     if (az) { lbS.az = az.dataset.az; lbS.page = 0; }
     if (n) { lbS.n = +n.dataset.n; lbS.page = 0; }
@@ -721,6 +724,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     lb.codes.forEach(c => { const i = c.info; c.hay = (c.files.map(f => f.show).join(' ') + ' ' + (i ? i.title + ' ' + i.cast.join(' ') + ' ' + i.jp.join(' ') + ' ' + i.find : '')).toLowerCase(); });
     $('lbCount').textContent = j.codes.length || '';
     $('lbDirs').textContent = '폴더: ' + j.folders.join(', ') + (j.exclude.length ? ' · 제외: ' + j.exclude.join(', ') : '');
+    $('lbSub').textContent = '자막 ' + j.codes.filter(c => c.subs.length).length;
+    $('lbSub').title = `${j.sub.folders.join(', ')}의 자막 ${j.sub.files}개(품번 ${j.sub.codes}종) 중 가진 영상과 품번이 같은 것만 보기. "폴더 스캔" 때 다시 읽음`;
     $('lbSt').textContent = j.scanned ? `품번 ${j.codes.length}종 · 영상 ${j.codes.reduce((n, c) => n + c.files.length, 0)}개 · 품번 없는 파일 ${j.nocode}개 · ${j.scanned} 스캔` : '아직 스캔하지 않았습니다';
     lbLeft(j.left);
     lbPaint();
