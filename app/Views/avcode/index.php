@@ -317,7 +317,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   }
 
   // "HTTP 404" is r18.dev's own answer (no such work); anything else is a refusal or a failure
-  const r18Refused = d => !!(d.r18 && d.r18.error && d.r18.error !== 'HTTP 404' && !/없는 계열/.test(d.r18.error));
+  const r18Refused = d => !!(d.r18 && d.r18.error && d.r18.error !== 'HTTP 404' && !/없는 계열|재시도 안 함/.test(d.r18.error));   // a 403 today: the browser is not asked either
   // what the extension read from r18.dev goes to the server, which keeps it like its own reading (and the cover)
   async function r18Put(d, x) {
     if (!x || !x.r18) return;
@@ -773,7 +773,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
         lbLeft(j.left);
         if (!lb.filling || !j.left) break;
         // r18.dev answers 429 when asked too fast: one code every 3 seconds, and 3 minutes off when it refuses
-        if (j.blocked) { $('lbSt').textContent = 'r18.dev가 서버 요청에 확인 화면(HTTP 403)을 보내서 자동 수집을 멈췄습니다. 품번마다 "수집"은 크롬 확장으로 됩니다.'; break; }
+        if (j.blocked) { $('lbSt').textContent = 'r18.dev가 확인 화면(HTTP 403)을 보내서 자동 수집을 멈췄습니다. 오늘은 r18.dev에 다시 요청하지 않습니다.'; break; }
         if (j.wait) $('lbSt').textContent = 'r18.dev가 요청을 거절함 (' + j.wait + '): 3분 뒤 다시 시도';
         for (let t = j.wait ? 180 : 3; t > 0 && lb.filling; t--) await new Promise(r => setTimeout(r, 1000));
         if (!lb.filling) break;

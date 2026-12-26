@@ -82,10 +82,15 @@ class Avcode extends BaseController
     }
 
     /** r18.dev: the dvd_id JSON with the "combined" one over it; ['error' => ...] when it does not answer */
+    private const R18_BLOCKED = 'HTTP 403 (오늘은 재시도 안 함)';
+
     private static function r18data(string $code): array
     {
+        // a 403 (Cloudflare's check page) stops every further request for that day (server's date)
+        if ((self::store('r18block')['day'] ?? '') === date('Y-m-d')) return ['error' => self::R18_BLOCKED];
         [$st, $body, , $err] = self::get(sprintf(self::R18_DVD, rawurlencode($code)));
         $d = $st === 200 ? json_decode($body, true) : null;
+        if ($st === 403) { self::store('r18block', ['day' => date('Y-m-d')]); return ['error' => self::R18_BLOCKED]; }
         if (! is_array($d)) return ['error' => $err ?: "HTTP $st"];
         if (! empty($d['content_id'])) {
             [$st2, $b2] = self::get(sprintf(self::R18_COMBINED, rawurlencode((string) $d['content_id'])));
@@ -1295,7 +1300,7 @@ class Avcode extends BaseController
             $r18 = str_starts_with($code, 'FC2') ? ['error' => 'r18.dev에 없는 계열'] : $this->r18($code);
             // only "no such work" (404) is an answer to keep; 429 (too many requests) and the like are tried again later
             if (isset($r18['error']) && ! in_array($r18['error'], ['HTTP 404', 'r18.dev에 없는 계열'], true)) {
-                return $this->response->setJSON(['done' => [], 'wait' => $r18['error'], 'blocked' => $r18['error'] === 'HTTP 403', 'left' => (int) $db->query("SELECT COUNT(DISTINCT f.code) n $q")->getRow()->n]);
+                return $this->response->setJSON(['done' => [], 'wait' => $r18['error'], 'blocked' => $r18['error'] === self::R18_BLOCKED, 'left' => (int) $db->query("SELECT COUNT(DISTINCT f.code) n $q")->getRow()->n]);
             }
             $set = $this->gather($code, null, false, $r18);
             $now = gmdate('Y-m-d H:i:s');
