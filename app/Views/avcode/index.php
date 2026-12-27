@@ -128,6 +128,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     <button class="btn secondary" type="button" id="avcTr" disabled>모두 번역</button>
     <span class="avc-st" id="avcSt"></span>
     <button class="btn secondary" type="button" id="avcFresh" hidden>새로 검색</button>
+    <button class="btn secondary" type="button" id="avcReM" hidden title="missav만 다시 읽음 (실패하면 기존 내용 유지)">missav 갱신</button>
+    <button class="btn secondary" type="button" id="avcReR" hidden title="r18.dev만 다시 읽음 (실패하면 기존 내용 유지)">r18.dev 갱신</button>
   </form>
   <div class="avc-refs" id="avcHist" style="margin:-4px 2px 12px"></div>
   <div class="avc-info">
@@ -317,12 +319,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   }
 
   // "HTTP 404" is r18.dev's own answer (no such work); anything else is a refusal or a failure
-  const r18Refused = d => !!(d.r18 && d.r18.error && d.r18.error !== 'HTTP 404' && !/없는 계열|재시도 안 함/.test(d.r18.error));   // a 403 today: the browser is not asked either
+  const r18Refused = d => { const e = (d.r18 && d.r18.error) || d.r18_fail || ''; return !!e && e !== 'HTTP 404' && !/없는 계열|재시도 안 함/.test(e); };   // a 403 today: the browser is not asked either
   // what the extension read from r18.dev goes to the server, which keeps it like its own reading (and the cover)
   async function r18Put(d, x) {
     if (!x || !x.r18) return;
-    if (x.r18.error) { d.r18 = { error: x.r18.error }; return; }
-    try { const j = await api('<?= site_url('avcode/r18') ?>', { code: d.code, raw: x.r18 }); d.r18 = j.r18; d.frames = j.frames; d.covers = j.covers; }
+    const had = d.r18 && !d.r18.error;   // data from before stays when this fails too
+    if (x.r18.error) { if (had) d.r18_fail = x.r18.error; else d.r18 = { error: x.r18.error }; return; }
+    try { const j = await api('<?= site_url('avcode/r18') ?>', { code: d.code, raw: x.r18 }); d.r18 = j.r18; d.frames = j.frames; d.covers = j.covers; delete d.r18_fail; }
     catch (e) { d.r18 = { error: 'r18.dev 내용을 저장하지 못함: ' + e.message }; }
   }
 
@@ -346,6 +349,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       if (r.runtime) out.push('runtime: ' + r.runtime);
       out.push(...(r.ja || []));
     }
+    if (d.r18_fail) out.push('갱신 실패: ' + d.r18_fail + ' (기존 내용 유지)');
     return out.join('\n');
   }
 
@@ -406,15 +410,25 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; trOn(false); kos = {}; ++seq;
     $('avcCopy').hidden = true; $('nfoBox').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
     let d, x;
-    $('avcFresh').hidden = true; nfoOn = {};
+    $('avcFresh').hidden = $('avcReM').hidden = $('avcReR').hidden = true; nfoOn = {};
     try {
-      const r = await fetch('<?= site_url('avcode/search') ?>?q=' + encodeURIComponent(q) + (fresh ? '&fresh=1' : ''), { headers: hdr() });
+      const r = await fetch('<?= site_url('avcode/search') ?>?q=' + encodeURIComponent(q) + (fresh === true ? '&fresh=1' : fresh ? '&only=' + fresh : ''), { headers: hdr() });
       d = await r.json();
       if (!r.ok) throw new Error(d.error || r.status);
     } catch (e) { $('avcSt').textContent = '실패: ' + e.message; return; }
     if (d.saved) {   // searched before: shown from the record, the sites are not asked again
       x = d.avdbs || (d.missav && d.missav.url) ? { missav: d.missav, avdbs: d.avdbs || null } : null;
       $('avcSt').textContent = d.code + ' · 저장된 기록 (' + d.saved_at + ')';
+      if (fresh === 'missav') {   // missav alone, through the extension; the record changes only when it was read
+        $('avcSt').textContent = d.code + ' · missav 읽는 중...';
+        const y = await viaExt(d.code, 'missav'), m = y && y.missav;
+        if (m && !m.error && m.found) { d.missav = m; x = { missav: m, avdbs: d.avdbs || null }; api('<?= site_url('avcode/record') ?>', { code: d.code, missav: m }).catch(() => {}); }
+        $('avcSt').textContent = d.code + (m && !m.error && m.found ? ' · missav 갱신됨' : ' · missav 갱신 실패: ' + (!y ? '크롬 확장 없음' : !m ? '확장이 missav를 읽지 않음 (확장 새로 고침 필요)' : m.error || '정보 없음') + ' (기존 내용 유지)');
+      }
+      if (fresh === 'r18') {
+        if (r18Refused(d)) await r18Put(d, await viaExt(d.code, 'r18', true));
+        $('avcSt').textContent = d.code + (d.r18_fail || (d.r18 && d.r18.error) ? ' · r18.dev 갱신 실패: ' + (d.r18_fail ? d.r18_fail + ' (기존 내용 유지)' : d.r18.error) : ' · r18.dev 갱신됨');
+      }
     } else {
       $('avcSt').textContent = d.code + ' · missav / avdbs 읽는 중...';
       // r18.dev refused the server (Cloudflare's check page, 403): this browser reads it instead (extension 1.20.0+)
@@ -424,7 +438,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       // into the record without the photos themselves (the server keeps those as the actors' files); x keeps them for the match below
       if (x) api('<?= site_url('avcode/record') ?>', { code: d.code, missav: x.missav, avdbs: x.avdbs && { ...x.avdbs, people: (x.avdbs.people || []).map(({ img, ...p }) => p) } }).catch(() => {});
     }
-    $('avcFresh').hidden = false;
+    $('avcFresh').hidden = $('avcReM').hidden = $('avcReR').hidden = false;
     if (x && x.missav) d.missav = x.missav;
     const av = x && x.avdbs;
     // shortcuts under the copy rows: the final pages the extension reached (avdbs: its search when no work was found)
@@ -459,6 +473,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   });
   let freshGo = false;   // "새로 검색": ask the sites again for the code shown
   $('avcFresh').addEventListener('click', () => { freshGo = true; $('avcForm').requestSubmit(); });
+  $('avcReM').addEventListener('click', () => { freshGo = 'missav'; $('avcForm').requestSubmit(); });   // one site alone, the rest of the record as it is
+  $('avcReR').addEventListener('click', () => { freshGo = 'r18'; $('avcForm').requestSubmit(); });
   async function histLoad() {
     try {
       const j = await api('<?= site_url('avcode/history') ?>');

@@ -161,6 +161,24 @@ class Avcode extends BaseController
             $db->table('av_codes')->where('id', $row['id'])->set('searches', 'searches+1', false)->update();
             return $this->response->setJSON(self::recordOut($row) + ['saved' => true]);
         }
+        // only=r18: r18.dev alone is asked again, the rest of the record stays. only=missav: nothing is asked here (the page
+        // reads missav through the extension and records it)
+        $only = (string) $this->request->getGet('only');
+        if ($row && $only === 'missav') return $this->response->setJSON(self::recordOut($row) + ['saved' => true]);
+        if ($row && $only === 'r18') {
+            $d = json_decode((string) $row['data'], true) ?: [];
+            $r18 = $this->r18($code);
+            $set = ['updated_at' => $now];
+            unset($d['r18_fail']);
+            if (! isset($r18['error'])) {
+                $d['r18'] = $r18;
+                if (! empty($r18['content_id']) && isset($d['frames'][0])) $d['frames'][0] = ['r18.dev', 'https://r18.dev/videos/vod/movies/detail/-/id=' . rawurlencode((string) $r18['content_id']) . '/', false];
+                $set['cover_auto'] = self::coverKeep($code, (string) ($r18['cover'] ?? ''), (string) $row['cover_auto']);
+            } elseif (is_array($d['r18'] ?? null) && ! isset($d['r18']['error'])) $d['r18_fail'] = (string) $r18['error'];
+            else $d['r18'] = $r18;
+            $db->table('av_codes')->where('id', $row['id'])->update($set + ['data' => json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+            return $this->response->setJSON(self::recordOut($db->table('av_codes')->where('id', $row['id'])->get()->getRowArray()) + ['saved' => true]);
+        }
         $set = $this->gather($code, $row ?: null);
         if ($row) $db->table('av_codes')->where('id', $row['id'])->set('searches', 'searches+1', false)->update($set);
         else $db->table('av_codes')->insert($set + ['code' => $code, 'searches' => 1, 'created_at' => $now]);
@@ -172,6 +190,10 @@ class Avcode extends BaseController
     {
         $e = rawurlencode($code);
         $r18 = $r18 ?? $this->r18($code);
+        $old = $row ? (json_decode((string) $row['data'], true) ?: []) : [];
+        // r18.dev failed and the record has its data from before: that stays, the failure is only noted
+        $fail = '';
+        if (isset($r18['error']) && is_array($old['r18'] ?? null) && ! isset($old['r18']['error'])) { $fail = (string) $r18['error']; $r18 = $old['r18']; }
         // the r18.dev page is addressed by content id (dvd_id= answers 404 for the page, 200 only for /json)
         $r18Page = 'https://r18.dev/videos/vod/movies/detail/-/' . (! empty($r18['content_id']) ? 'id=' . rawurlencode((string) $r18['content_id']) : "dvd_id=$e") . '/';
         $data = [
@@ -183,7 +205,7 @@ class Avcode extends BaseController
             'missav' => $missav ? $this->missav($code) : ['url' => sprintf(self::MISSAV, strtolower($code)), 'error' => '아직 수집 안 함 (새로 검색)'],
             'r18' => $r18,
         ];
-        $old = $row ? (json_decode((string) $row['data'], true) ?: []) : [];
+        if ($fail !== '') $data['r18_fail'] = $fail;
         foreach (['checks', 'manual', 'ltx'] as $k) if (isset($old[$k])) $data[$k] = $old[$k];   // a fresh search keeps the ticks
         $ext = self::coverKeep($code, (string) ($r18['cover'] ?? ''), (string) ($row['cover_auto'] ?? ''));
         $set = ['data' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'cover_auto' => $ext, 'updated_at' => gmdate('Y-m-d H:i:s')];
@@ -218,6 +240,7 @@ class Avcode extends BaseController
         $r18 = $this->r18($code, $raw);
         $d = json_decode((string) $row['data'], true) ?: [];
         $d['r18'] = $r18;
+        unset($d['r18_fail']);
         if (! empty($r18['content_id']) && isset($d['frames'][0])) $d['frames'][0] = ['r18.dev', 'https://r18.dev/videos/vod/movies/detail/-/id=' . rawurlencode((string) $r18['content_id']) . '/', false];
         $db->table('av_codes')->where('id', $row['id'])->update(['data' => json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'cover_auto' => self::coverKeep($code, (string) ($r18['cover'] ?? ''), (string) $row['cover_auto']), 'updated_at' => gmdate('Y-m-d H:i:s')]);

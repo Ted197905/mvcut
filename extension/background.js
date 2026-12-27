@@ -132,7 +132,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     };
     const safe = (f) => f().catch((e) => ({ error: String((e && e.message) || e) }));
     // only: 'avdbs' (the cast alone, 1.14.2), 'r18' (r18.dev alone, for a record kept with its refusal, 1.20.0)
-    Promise.all([msg.only ? null : safe(missav), msg.only === 'r18' ? null : safe(avdbs), msg.r18 ? safe(r18) : null]).then(([m, a, r]) => reply({ ok: true, missav: m, avdbs: a, r18: r }));
+    Promise.all([msg.only && msg.only !== 'missav' ? null : safe(missav), msg.only === 'r18' || msg.only === 'missav' ? null : safe(avdbs), msg.r18 ? safe(r18) : null]).then(([m, a, r]) => reply({ ok: true, missav: m, avdbs: a, r18: r }));
     return true;
   }
   // fallback path: some pages block the content script's own fetch
