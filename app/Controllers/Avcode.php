@@ -157,7 +157,7 @@ class Avcode extends BaseController
         $db = db_connect();
         $now = gmdate('Y-m-d H:i:s');
         $row = $db->table('av_codes')->where('code', $code)->get()->getRowArray();
-        if ($row && ! $this->request->getGet('fresh')) {
+        if ($row && ! $this->request->getGet('fresh') && $this->request->getGet('only') !== 'r18') {
             $db->table('av_codes')->where('id', $row['id'])->set('searches', 'searches+1', false)->update();
             return $this->response->setJSON(self::recordOut($row) + ['saved' => true]);
         }
