@@ -72,7 +72,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!j || !(j.cd > 0) || !j.seq) return { error: 'avdbs 검색 번호를 받지 못함 (크롬에서 avdbs.com을 한 번 연 뒤 다시)' };
       await (await fetch(AV + '/menu/search.php?kwd=' + kw + '&seq=' + j.seq, opt)).text();
       const h = await (await fetch(AV + '/w2017/page/search/search_actor.php?kwd=' + kw + '&seq=' + j.seq, { ...opt, headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
-      const hit = [...h.matchAll(/actor_idx=(\d+)[^>]*>\s*([^<]*?)\s*</g)].find((m) => m[2] === name);
+      // the Korean name's own line (<p class="k_name">); the part that matched the search is wrapped in a <span>, so tags come off first
+      const hit = [...h.matchAll(/class=["']k_name["'][^>]*>\s*<a[^>]*actor_idx=(\d+)[^>]*>([\s\S]*?)<\/a>/g)]
+        .map((m) => [m[0], m[1], m[2].replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()]).find((m) => m[2] === name);
       if (!hit) return { error: 'avdbs에 "' + name + '" 이름의 배우 없음' };
       return { person: await avActor(name, hit[1]) };
     })().then(reply, (e) => reply({ error: String((e && e.message) || e) }));
