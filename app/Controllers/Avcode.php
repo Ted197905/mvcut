@@ -130,6 +130,19 @@ class Avcode extends BaseController
     }
 
     /** what the page gets for a code: the saved search, the translations made, which covers are kept */
+    /**
+     * data.times[site] = ['last' => unix time of the last try, 'result' => '' (read) or why it failed,
+     * 'data' => unix time the data kept was read]. Records from before 2026-12-27 have none.
+     */
+    private static function stamp(array &$d, string $site, string $err): void
+    {
+        $t = is_array($d['times'][$site] ?? null) ? $d['times'][$site] : [];
+        $t['last'] = time();
+        $t['result'] = mb_substr($err, 0, 200);
+        if ($err === '') $t['data'] = $t['last'];
+        $d['times'][$site] = $t;
+    }
+
     private static function recordOut(array $row): array
     {
         $d = json_decode((string) $row['data'], true) ?: [];
@@ -170,6 +183,7 @@ class Avcode extends BaseController
             $r18 = $this->r18($code);
             $set = ['updated_at' => $now];
             unset($d['r18_fail']);
+            self::stamp($d, 'r18', (string) ($r18['error'] ?? ''));
             if (! isset($r18['error'])) {
                 $d['r18'] = $r18;
                 if (! empty($r18['content_id']) && isset($d['frames'][0])) $d['frames'][0] = ['r18.dev', 'https://r18.dev/videos/vod/movies/detail/-/id=' . rawurlencode((string) $r18['content_id']) . '/', false];
@@ -206,6 +220,8 @@ class Avcode extends BaseController
             'r18' => $r18,
         ];
         if ($fail !== '') $data['r18_fail'] = $fail;
+        if (isset($old['times'])) $data['times'] = $old['times'];
+        self::stamp($data, 'r18', $fail !== '' ? $fail : (string) ($r18['error'] ?? ''));
         foreach (['checks', 'manual', 'ltx'] as $k) if (isset($old[$k])) $data[$k] = $old[$k];   // a fresh search keeps the ticks
         $ext = self::coverKeep($code, (string) ($r18['cover'] ?? ''), (string) ($row['cover_auto'] ?? ''));
         $set = ['data' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'cover_auto' => $ext, 'updated_at' => gmdate('Y-m-d H:i:s')];
@@ -241,6 +257,7 @@ class Avcode extends BaseController
         $d = json_decode((string) $row['data'], true) ?: [];
         $d['r18'] = $r18;
         unset($d['r18_fail']);
+        self::stamp($d, 'r18', '');
         if (! empty($r18['content_id']) && isset($d['frames'][0])) $d['frames'][0] = ['r18.dev', 'https://r18.dev/videos/vod/movies/detail/-/id=' . rawurlencode((string) $r18['content_id']) . '/', false];
         $db->table('av_codes')->where('id', $row['id'])->update(['data' => json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'cover_auto' => self::coverKeep($code, (string) ($r18['cover'] ?? ''), (string) $row['cover_auto']), 'updated_at' => gmdate('Y-m-d H:i:s')]);
@@ -256,6 +273,9 @@ class Avcode extends BaseController
         if (! $row) return $this->response->setStatusCode(404)->setJSON(['error' => '검색 기록 없음']);
         $d = json_decode((string) $row['data'], true) ?: [];
         foreach (['missav', 'avdbs', 'checks', 'manual'] as $k) if (is_array($in[$k] ?? null)) $d[$k] = $in[$k];
+        // missav as the extension read it; missav_fail: a try that failed and left the kept data as it was
+        if (is_array($in['missav'] ?? null)) self::stamp($d, 'missav', isset($in['missav']['error']) ? (string) $in['missav']['error'] : (empty($in['missav']['found']) ? '정보 없음' : ''));
+        elseif (is_string($in['missav_fail'] ?? null) && $in['missav_fail'] !== '') self::stamp($d, 'missav', $in['missav_fail']);
         if (is_bool($in['ltx'] ?? null)) $d['ltx'] = $in['ltx'];   // the LTX tick, written only when the user clicks it   // checks: the rows ticked for the NFO
         $db->table('av_codes')->where('id', $row['id'])->update(['data' => json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'updated_at' => gmdate('Y-m-d H:i:s')]);
         return $this->response->setJSON(['ok' => true]);

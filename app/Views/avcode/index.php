@@ -133,7 +133,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   </form>
   <div class="avc-refs" id="avcHist" style="margin:-4px 2px 12px"></div>
   <div class="avc-info">
-    <div class="avc-box"><h3>원문 (missav / r18.dev)</h3><pre id="avcJa">-</pre></div>
+    <div class="avc-box"><h3>원문 (missav / r18.dev)</h3><div class="avc-st" id="avcTimes" style="margin:0 0 6px;line-height:1.7"></div><pre id="avcJa">-</pre></div>
     <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="gemma" checked> 번역 (Gemma4) - 복사에 사용</label> <button class="btn secondary avc-tr1" type="button" data-tr="gemma" disabled>번역</button></h3><pre id="avcKo">-</pre></div>
     <div class="avc-box"><h3><label class="avc-pick"><input type="radio" name="avcUse" value="tg"> 번역 (TranslateGemma 12B) - 복사에 사용</label> <button class="btn secondary avc-tr1" type="button" data-tr="tg" disabled>번역</button></h3><pre id="avcKoTg">-</pre></div>
   </div>
@@ -325,10 +325,15 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (!x || !x.r18) return;
     const had = d.r18 && !d.r18.error;   // data from before stays when this fails too
     if (x.r18.error) { if (had) d.r18_fail = x.r18.error; else d.r18 = { error: x.r18.error }; return; }
-    try { const j = await api('<?= site_url('avcode/r18') ?>', { code: d.code, raw: x.r18 }); d.r18 = j.r18; d.frames = j.frames; d.covers = j.covers; delete d.r18_fail; }
+    try { const j = await api('<?= site_url('avcode/r18') ?>', { code: d.code, raw: x.r18 }); d.r18 = j.r18; d.frames = j.frames; d.covers = j.covers; d.times = j.times; delete d.r18_fail; }
     catch (e) { d.r18 = { error: 'r18.dev 내용을 저장하지 못함: ' + e.message }; }
   }
 
+  // "데이터 갱신": when the data shown was read; "최근 결과": the last try and how it went (records before 12-27 have neither)
+  const when = t => { if (!t) return '기록 없음'; const x = new Date(t * 1000), p = n => String(n).padStart(2, '0'); return p(x.getMonth() + 1) + '-' + p(x.getDate()) + ' ' + p(x.getHours()) + ':' + p(x.getMinutes()); };
+  const times = (d, k) => { const t = (d.times || {})[k] || {}; return '데이터 갱신: ' + when(t.data) + ' · 최근 결과: ' + (t.last ? when(t.last) + ' ' + (t.result ? '실패 (' + t.result + ')' : '성공') : '기록 없음'); };
+  // the page's own copy of what the server stamps in the record
+  const stamp = (d, k, err) => { const t = ((d.times = d.times || {})[k] = d.times[k] || {}); t.last = Math.floor(Date.now() / 1000); t.result = err || ''; if (!err) t.data = t.last; };
   function original(d) {
     const out = [];
     const m = d.missav || {};
@@ -349,7 +354,6 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       if (r.runtime) out.push('runtime: ' + r.runtime);
       out.push(...(r.ja || []));
     }
-    if (d.r18_fail) out.push('갱신 실패: ' + d.r18_fail + ' (기존 내용 유지)');
     return out.join('\n');
   }
 
@@ -407,7 +411,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('avcQ').value = q;
     if (!q) return;
     $('avcSt').textContent = '검색 중...';
-    $('avcJa').textContent = '-'; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; trOn(false); kos = {}; ++seq;
+    $('avcJa').textContent = '-'; $('avcTimes').innerHTML = ''; $('avcKo').textContent = '-'; $('avcKoTg').textContent = '-'; trOn(false); kos = {}; ++seq;
     $('avcCopy').hidden = true; $('nfoBox').hidden = true; $('avcRefs').innerHTML = ''; $('avcLinks').innerHTML = '';
     let d, x;
     $('avcFresh').hidden = $('avcReM').hidden = $('avcReR').hidden = true; nfoOn = {};
@@ -422,8 +426,11 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       if (fresh === 'missav') {   // missav alone, through the extension; the record changes only when it was read
         $('avcSt').textContent = d.code + ' · missav 읽는 중...';
         const y = await viaExt(d.code, 'missav'), m = y && y.missav;
-        if (m && !m.error && m.found) { d.missav = m; x = { missav: m, avdbs: d.avdbs || null }; api('<?= site_url('avcode/record') ?>', { code: d.code, missav: m }).catch(() => {}); }
-        $('avcSt').textContent = d.code + (m && !m.error && m.found ? ' · missav 갱신됨' : ' · missav 갱신 실패: ' + (!y ? '크롬 확장 없음' : !m ? '확장이 missav를 읽지 않음 (확장 새로 고침 필요)' : m.error || '정보 없음') + ' (기존 내용 유지)');
+        const why = m && !m.error && m.found ? '' : !y ? '크롬 확장 없음' : !m ? '확장이 missav를 읽지 않음 (확장 새로 고침 필요)' : m.error || '정보 없음';
+        if (!why) { d.missav = m; x = { missav: m, avdbs: d.avdbs || null }; }
+        stamp(d, 'missav', why);
+        api('<?= site_url('avcode/record') ?>', why ? { code: d.code, missav_fail: why } : { code: d.code, missav: m }).catch(() => {});
+        $('avcSt').textContent = d.code + (why ? ' · missav 갱신 실패: ' + why + ' (기존 내용 유지)' : ' · missav 갱신됨');
       }
       if (fresh === 'r18') {
         if (r18Refused(d)) await r18Put(d, await viaExt(d.code, 'r18', true));
@@ -436,6 +443,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       $('avcSt').textContent = d.code + (x ? '' : ' · 크롬 확장 없음: missav / avdbs 생략');
       await r18Put(d, x);
       // into the record without the photos themselves (the server keeps those as the actors' files); x keeps them for the match below
+      if (x && x.missav) stamp(d, 'missav', x.missav.error || (x.missav.found ? '' : '정보 없음'));
       if (x) api('<?= site_url('avcode/record') ?>', { code: d.code, missav: x.missav, avdbs: x.avdbs && { ...x.avdbs, people: (x.avdbs.people || []).map(({ img, ...p }) => p) } }).catch(() => {});
     }
     $('avcFresh').hidden = $('avcReM').hidden = $('avcReR').hidden = false;
@@ -453,6 +461,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('avcFrames').innerHTML = d.frames.filter(f => !google(f)).map(([t, u]) =>
       `<div class="avc-box"><h3>${esc(t)} <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></h3></div>`).join('');
     $('avcJa').textContent = original(d);
+    // beside the text, not in it: the text goes to the translation
+    $('avcTimes').innerHTML = [['missav', 'missav'], ['r18.dev', 'r18']].map(([n, k]) => `<div><b>${n}</b> ${esc(times(d, k))}${k === 'r18' && d.r18_fail ? ' · 기존 내용 유지' : ''}</div>`).join('');
     cover(d.covers || {}, d.code);
     const r = d.r18 || {}, m = d.missav || {}, mi = m.info || {}, ai = (av && av.info) || {};
     rows = { code: d.code, cast: (av && av.cast) || [], title_ja: (r.title_ja || m.title || '').replace(new RegExp('^\\s*' + d.code + '\\s*', 'i'), ''),   // without the code (missav's title starts with it)
