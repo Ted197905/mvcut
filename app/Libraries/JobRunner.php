@@ -530,7 +530,8 @@ class JobRunner
         $cid = $this->jobs->insert(['user_id' => $job['user_id'], 'media_id' => $mediaId, 'type' => 'convert', 'status' => 'running',
                                     'params' => json_encode(['format' => 'mp4', 'height' => 0, 'quality' => 'high', 'delete_source' => true]),
                                     'started_at' => date('Y-m-d H:i:s')]);
-        $this->run($this->jobs->find($cid), $log);
+        $this->parentJob = (int) $job['id'];
+        try { $this->run($this->jobs->find($cid), $log); } finally { $this->parentJob = 0; }
         $cj = $this->jobs->find($cid);
         if ($cj['status'] !== 'done' || ! $cj['result_media_id']) {
             $log("conversion failed, keeping the original: " . ($cj['error'] ?? ''));
@@ -892,7 +893,10 @@ class JobRunner
                       + ($aiRects ? 1 : 0) + ($expand ? 1 : 0) + ($track ? 1 : 0) + ($face ? 1 : 0);
         $encMax   = $stages === 1 ? 100 : (int) round(100 / $stages / 2);   // the GPU passes take longer
         $t0 = microtime(true);
-        $r = $this->runWithProgress($cmd, $expected, fn (int $pct) => $this->jobs->update($job['id'], ['progress' => (int) round($pct * $encMax / 100)]));
+        $r = $this->runWithProgress($cmd, $expected, function (int $pct) use ($job, $encMax): void {
+            $this->jobs->update($job['id'], ['progress' => (int) round($pct * $encMax / 100)]);
+            if ($this->parentJob) $this->jobs->update($this->parentJob, ['progress' => 60 + (int) floor($pct * 0.39)]);
+        });
         $this->stageTimes['인코딩'] = microtime(true) - $t0;
         foreach (glob($dir . '/{wm,sub*}.txt', GLOB_BRACE) ?: [] as $t) @unlink($t);
         if ($r['code'] !== 0 || ! is_file($out) || filesize($out) === 0) {
@@ -964,6 +968,9 @@ class JobRunner
 
     /** Reasons a GPU stage was skipped, recorded on the result so the user sees them. */
     private array $stageErrors = [];
+
+    /** The import whose X conversion is running: its bar goes on from 60% with the conversion. 0 = none. */
+    private int $parentJob = 0;
 
     /** Wall-clock seconds per stage, reported on the result. */
     private array $stageTimes = [];
@@ -1530,7 +1537,8 @@ class JobRunner
                 if (str_starts_with($line, 'out_time_us=') || str_starts_with($line, 'out_time_ms=')) {
                     $us  = (float) substr($line, 12);
                     $pct = (int) max(0, min(99, floor($us / 1e6 / $expected * 100)));
-                    if ($pct !== $last && microtime(true) - $lastAt > 0.5) { $onProgress($pct); $last = $pct; $lastAt = microtime(true); }
+                    // only upwards: while the finished file is rewritten (+faststart) ffmpeg says out_time N/A, read as 0
+                    if ($pct > $last && microtime(true) - $lastAt > 0.5) { $onProgress($pct); $last = $pct; $lastAt = microtime(true); }
                 }
             }
             $st = proc_get_status($proc);
