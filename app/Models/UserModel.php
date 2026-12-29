@@ -32,6 +32,12 @@ class UserModel extends Model
         return is_array($p) ? $p : [];
     }
 
+    /** "X 호환 자동 변환" on the import panel; on until the user turns it off. */
+    public function xConvert(int $id): bool
+    {
+        return (bool) ($this->prefs($id)['import_xconvert'] ?? true);
+    }
+
     /** Merges one key into the stored preferences. */
     public function savePref(int $id, string $key, $value): bool
     {

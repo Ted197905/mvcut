@@ -93,7 +93,7 @@ class XApi extends BaseController
         }
         $base = ['url' => mb_substr($url, 0, 1000), 'platform' => $platform,
                  'title' => mb_substr(trim((string) ($body['title'] ?? '')), 0, 255),
-                 'post_key' => bin2hex(random_bytes(8)), 'x_ready' => true];
+                 'post_key' => bin2hex(random_bytes(8))];
         $desc = mb_substr(trim((string) ($body['text'] ?? '')), 0, 5000);
         $jobs = new JobModel(); $ids = []; $order = 0;
         // images the extension read off the page (X posts: pbs.twimg.com/media/...?name=orig)

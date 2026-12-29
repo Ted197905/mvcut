@@ -19,4 +19,14 @@ class Prefs extends BaseController
         (new UserModel())->savePref($userId, 'watermark', $wm);
         return $this->response->setJSON(['ok' => true, 'watermark' => $wm]);
     }
+
+    /** POST /api/prefs/xconvert  body: {on: bool} - whether imports are converted to a format X takes. */
+    public function xconvert()
+    {
+        $userId = (int) session()->get('user_id');
+        if ($userId <= 0) return $this->response->setStatusCode(401)->setJSON(['error' => 'unauthorized']);
+        $on = ! empty(($this->request->getJSON(true) ?: [])['on']);
+        (new UserModel())->savePref($userId, 'import_xconvert', $on);
+        return $this->response->setJSON(['ok' => true, 'on' => $on]);
+    }
 }

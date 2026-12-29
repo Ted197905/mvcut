@@ -128,6 +128,7 @@ class Library extends BaseController
             'showX'   => $showX,
             'origin'  => $origin,
             'perPage' => $perPage,
+            'xConvert' => $users->xConvert($userId),
             'mobile'  => $mobile,
             'cats'    => $cats,
             'page'    => $page,

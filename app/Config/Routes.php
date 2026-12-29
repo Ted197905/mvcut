@@ -67,6 +67,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->get('assets/(:num)/file', 'Assets::file/$1');
     $routes->get('assets/(:num)/thumb', 'Assets::thumb/$1');
     $routes->post('api/prefs/watermark', 'Prefs::watermark');
+    $routes->post('api/prefs/xconvert', 'Prefs::xconvert');
     $routes->get('api/jobs/(:num)', 'Jobs::show/$1');
     $routes->get('api/jobs', 'Jobs::index');
     $routes->post('api/jobs/(:num)/retry', 'Jobs::retry/$1');

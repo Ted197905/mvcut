@@ -11,6 +11,7 @@
     <div class="drop-hint" aria-hidden="true">여기에 놓으면 업로드합니다 <span class="small">mp4 · mov · mkv · webm · gif · jpg · png · 최대 4GB</span></div>
     <div class="import-head"><b>SNS 링크로 가져오기</b> <span class="muted small">YouTube · X · Facebook · Threads · Instagram · TikTok · 파일은 이 영역에 끌어다 놓기</span>
       <span class="spacer"></span>
+      <label class="small" style="display:inline-flex;align-items:center;gap:6px;font-weight:400;cursor:pointer;white-space:nowrap" title="켜면 링크와 크롬 확장 SAVE로 가져온 영상 중 X에 올릴 수 없는 형식을 MP4로 바꾸고 원본은 지웁니다. 끄면 받은 그대로 둡니다"><input type="checkbox" id="xConvert"<?= $xConvert ? ' checked' : '' ?>> X 호환 자동 변환</label>
       <button class="btn sm ghost" type="button" id="pickBtn">파일 선택</button>
       <input type="file" id="fileInput" multiple accept="video/*,image/*,audio/*,.mkv,.mov,.ts" hidden>
     </div>
@@ -20,7 +21,7 @@
         <button class="url-clear" type="button" id="btnClearUrl" title="링크 지우기" aria-label="링크 지우기" hidden>&times;</button>
       </div>
       <button class="btn secondary" type="button" id="btnPaste" title="클립보드에서 붙여넣기">붙여넣기</button>
-      <button class="btn secondary" type="button" id="btnQuick" title="리소스 확인 없이 링크의 영상만 모두 가져옵니다 (이미지는 제외). X에 올릴 수 없는 형식이면 MP4로 바꾸고 원본은 지웁니다">영상 바로 다운</button>
+      <button class="btn secondary" type="button" id="btnQuick" title="리소스 확인 없이 링크의 영상만 모두 가져옵니다 (이미지는 제외)">영상 바로 다운</button>
       <button class="btn" type="button" id="btnInspect">리소스 확인</button>
     </div>
     <div class="import-status" id="importStatus" hidden></div>
@@ -547,7 +548,12 @@
     const on = all.every(x => x.classList.contains('on'));
     all.forEach(x => x.classList.toggle('on', !on)); count();
   });
-  async function submitImport(ins, items, xReady = false) {
+  $('xConvert').addEventListener('change', async (e) => {
+    const c = e.target; c.disabled = true;
+    try { await post(base + 'api/prefs/xconvert', { on: c.checked }); } catch (err) { c.checked = !c.checked; istatus('설정을 저장하지 못했습니다: ' + err.message, 'error'); }
+    c.disabled = false;
+  });
+  async function submitImport(ins, items) {
     const titles = {}, images = {}, media = {}, audio = {};
     ins.entries.forEach(e => {
       titles[e.index] = e.title;
@@ -555,7 +561,7 @@
       else if (e.media_url) { media[e.index] = e.media_url; if (e.audio_url) audio[e.index] = e.audio_url; }
     });
     istatus('가져오기 요청 중...');
-    const j = await post(base + 'api/import', { url: ins.url, items, titles, images, media, audio, desc: ins.desc, post: ins.post, x_ready: xReady });
+    const j = await post(base + 'api/import', { url: ins.url, items, titles, images, media, audio, desc: ins.desc, post: ins.post });
     il.hidden = ia.hidden = true;
     istatus(j.job_ids.length + '개 항목을 서버에서 내려받는 중입니다.');
     j.job_ids.forEach(id => pollImport(id));
@@ -578,7 +584,7 @@
       const ins = { url, entries: j.entries || [], desc: j.desc || '', post: j.post || null };
       const items = ins.entries.filter(e => e.kind !== 'image').map(e => e.index);
       if (!items.length) throw new Error('이 링크에는 가져올 영상이 없습니다.' + (ins.entries.length ? ' (이미지 ' + ins.entries.length + '개는 제외)' : ''));
-      await submitImport(ins, items, true);
+      await submitImport(ins, items);
     } catch (e) { istatus(e.message, 'error'); }
     b.disabled = $('btnInspect').disabled = false;
   });

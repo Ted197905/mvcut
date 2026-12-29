@@ -514,14 +514,13 @@ class JobRunner
 
     /** Download one item from a social URL with yt-dlp into a new media row. */
     /**
-     * Import with "x_ready": a video X cannot take (VP9/AV1, webm/mkv...) is converted to MP4 right
+     * With "X 호환 자동 변환" on (the user's setting when the download ends), for every import: a video X cannot take (VP9/AV1, webm/mkv...) is converted to MP4 right
      * away and the original removed, so one click leaves a ready-to-post file in the library.
      * Returns the media the import job should report: the MP4 when it was converted.
      */
     private function xReady(array $job, int $mediaId, callable $log): int
     {
-        $p = json_decode($job['params'], true) ?: [];
-        if (empty($p['x_ready'])) return $mediaId;
+        if (! (new \App\Models\UserModel())->xConvert((int) $job['user_id'])) return $mediaId;
         $m = $this->media->find($mediaId);
         if (! $m || $m['media_type'] !== 'video' || ! MediaSupport::xUnsupported($m)) return $mediaId;
         $log("media {$mediaId} is " . MediaSupport::xUnsupported($m) . ': converting to MP4 for X');
@@ -669,7 +668,7 @@ class JobRunner
             throw new \RuntimeException('yt-dlp produced no media file');
         }
         $file = $files[0];
-        if ($platform === 'tiktok') $file = $this->hevcToH264($file, $log);
+        if ($platform === 'tiktok' && (new \App\Models\UserModel())->xConvert((int) $job['user_id'])) $file = $this->hevcToH264($file, $log);
         $info = $this->applyInfoJson($mediaId, $dir, (string) ($p['platform'] ?? ''));
         // --print output also contains the file path; never let that become a title
         $lines = array_values(array_filter(
