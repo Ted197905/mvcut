@@ -106,7 +106,8 @@ class Ffmpeg
         $frames = max(8, min($frames, (int) ceil($duration * 2)));
         // select one frame nearest each of N evenly spaced timestamps (uniform even for sparse keyframes)
         $step = $duration / $frames * 0.95; // slightly under so frame-time quantization never leaves tiles empty
-        $args = [$bin, '-v', 'error', '-y', '-i', $src,
+        // a long video: keyframes alone (seconds apart, against a frame every 15 s or more), a full decode ran into the limit
+        $args = [$bin, '-v', 'error', '-y', ...($duration > 600 ? ['-skip_frame', 'nokey'] : []), '-i', $src,
             '-vf', sprintf("select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,%.6f)',scale=%d:-2,tile=%dx1", $step, $frameW, $frames),
             '-vsync', '0', '-frames:v', '1', '-q:v', '5', $dest];
         $out = self::run($args, 600);

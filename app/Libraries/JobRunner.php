@@ -613,7 +613,7 @@ class JobRunner
         $log('yt-dlp ' . implode(' ', array_map('escapeshellarg', array_slice($args, 1))));
         $this->jobs->update($job['id'], ['progress' => 5]);
         // "[download]  42.3% of ..." lines (--newline) drive the bar from 5% to 85%
-        array_splice($args, 1, 0, ['--newline']);
+        array_splice($args, 1, 0, ['--newline', '--progress']);   // --progress: --print silences them otherwise
         $lastPct = -1; $lastAt = 0.0;
         $onLine = function (string $l) use ($job, &$lastPct, &$lastAt): void {
             if (! preg_match('/^\[download\]\s+(\d+(?:\.\d+)?)%/', $l, $m)) return;
@@ -674,7 +674,7 @@ class JobRunner
         // --print output also contains the file path; never let that become a title
         $lines = array_values(array_filter(
             array_map('trim', explode("\n", $r['stdout'])),
-            static fn ($l) => $l !== '' && ! str_starts_with($l, '/')
+            static fn ($l) => $l !== '' && ! str_starts_with($l, '/') && ! str_starts_with($l, '[download]')
         ));
         $title = MediaSupport::tidyTitle(
             (string) ($p['title'] ?: ($info['title'] ?? $lines[0] ?? '')),
