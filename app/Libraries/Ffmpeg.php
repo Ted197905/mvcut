@@ -156,7 +156,7 @@ class Ffmpeg
     }
 
     /** @param callable|null $onLine called with every complete stdout line as it arrives */
-    public static function run(array $args, int $timeout = 30, array $env = [], ?callable $onLine = null): array
+    public static function run(array $args, int $timeout = 30, array $env = [], ?callable $onLine = null, int $idle = 0): array
     {
         $spec = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
         $env = array_merge(['PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin'], $env);
@@ -167,7 +167,7 @@ class Ffmpeg
         fclose($pipes[0]);
         stream_set_blocking($pipes[1], false);
         stream_set_blocking($pipes[2], false);
-        $stdout = ''; $stderr = ''; $start = time(); $seen = 0;
+        $stdout = ''; $stderr = ''; $start = $last = time(); $len = 0; $seen = 0;
         while (true) {
             $stdout .= (string) stream_get_contents($pipes[1]);
             $stderr .= (string) stream_get_contents($pipes[2]);
@@ -176,6 +176,9 @@ class Ffmpeg
             }
             $st = proc_get_status($p);
             if (! $st['running']) break;
+            // $idle > 0: also stopped when it has printed nothing for that many seconds
+            if (strlen($stdout) + strlen($stderr) !== $len) { $len = strlen($stdout) + strlen($stderr); $last = time(); }
+            if ($idle > 0 && time() - $last > $idle) { proc_terminate($p, 9); $stderr .= "\ntimeout (no progress for {$idle}s)"; break; }
             if (time() - $start > $timeout) { proc_terminate($p, 9); $stderr .= "\ntimeout"; break; }
             if (self::aborted()) { proc_terminate($p, 9); $stderr .= "\ncancelled"; break; }
             usleep(50000);

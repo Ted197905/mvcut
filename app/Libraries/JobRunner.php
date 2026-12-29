@@ -598,9 +598,14 @@ class JobRunner
             $p = $with($p, $list[0]);
             return $key === 'video_url' ? $this->importVideo($job, $mediaId, $dir, $p, $log) : $this->importImage($job, $mediaId, $dir, $p, $log);
         }
+        // downloaded and merged on the server's own disk, then moved: the media folder is a Windows drive that writes at
+        // about 20 MB/s. One worker runs, so whatever is in there was left by a run that was cut off.
+        $tmp = WRITEPATH . 'ytdl';
+        MediaIntake::removeDir($tmp);
+        @mkdir($tmp, 0775, true);
         $args = [$bin, '--no-warnings', '--no-playlist', '--playlist-items', (string) $idx, '--socket-timeout', '30', '--retries', '3',
                  '-f', $platform === 'tiktok' ? 'b' : 'bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b', '--merge-output-format', 'mp4', '--no-mtime', '--write-info-json',
-                 '-o', $dir . '/original.%(ext)s', '--print', 'after_move:filepath', '--print', 'title'];
+                 '-P', 'home:' . $dir, '-P', 'temp:' . $tmp, '-o', 'original.%(ext)s', '--print', 'after_move:filepath', '--print', 'title'];
         // TikTok's H.264 files are often a size below its H.265 ones: take the largest, then
         // H.264 when sizes tie; an H.265 result is re-encoded below for X
         if ($platform === 'tiktok') array_push($args, '-S', 'res,vcodec:h264,br');
@@ -617,7 +622,14 @@ class JobRunner
                 $this->jobs->update($job['id'], ['progress' => $pct]); $lastPct = $pct; $lastAt = microtime(true);
             }
         };
-        $r = MediaSupport::ytdlpRun($args, $platform, 900, $onLine);
+        // a long video may take hours; it is given up only after 15 minutes without a sign of progress
+        $r = MediaSupport::ytdlpRun($args, $platform, 6 * 3600, $onLine, 900);
+        // YouTube refuses the file now and then (403) and gives it to the next request with fresh addresses
+        for ($n = 1; $n <= 2 && $r['code'] !== 0 && $platform === 'youtube' && str_contains($r['stderr'], 'HTTP Error 403'); $n++) {
+            $log('YouTube 403, retry ' . $n);
+            sleep(5 * $n);
+            $r = MediaSupport::ytdlpRun($args, $platform, 6 * 3600, $onLine, 900);
+        }
         if (! empty($r['fallback'])) $log($r['fallback'] === 'nocookie' ? 'Facebook page unparsable when logged in; retried without cookies' : 'X cookies rejected; used the probe account cookies');
         $files = glob($dir . '/original.*') ?: [];
         // In a carousel our list order is not the slide order, so the item we asked for can
@@ -632,6 +644,7 @@ class JobRunner
                 $files = glob($dir . '/original.*') ?: [];
             }
         }
+        MediaIntake::removeDir($tmp);
         // Facebook pages yt-dlp cannot parse (private-group posts, some reels): the headless browser,
         // signed in with the registered cookies, reads the DASH video + audio tracks off the page
         if (($r['code'] !== 0 || $files === []) && $platform === 'facebook' && MediaSupport::rendererReady()) {
