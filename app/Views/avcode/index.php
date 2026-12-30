@@ -145,6 +145,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   <div class="avc-box avc-copy" id="nfoBox" hidden>
     <h3>영상 / NFO: 영상 옆 "파일명.nfo"에 아래 배우와, 위에서 체크한 항목을 넣습니다 (체크를 뺀 항목은 NFO에서 빠짐) <span class="avc-st" id="nfoSt"></span> <button class="btn secondary" type="button" id="nfoRe">파일 다시 검색</button> <label style="cursor:pointer;white-space:nowrap" title="영상 파일 안의 title / comment / artist 태그 (Plex가 NFO 제목 대신 보여 줌). NFO 저장 때 태그 없는 파일로 다시 씀 (mp4, mov, mkv)"><input type="checkbox" id="nfoTags" checked> 내부 태그 삭제</label> <label style="cursor:pointer;white-space:nowrap" title="배우 관리의 LTX 배우를 목록과 NFO에 넣음"><input type="checkbox" id="nfoLtx"> LTX</label></h3>
     <div class="nfo-actors" id="nfoMatched" style="margin:0 0 6px"></div>
+    <div class="nfo-actors" id="nfoAdd" style="margin:0 0 6px;align-items:center"><span class="nfo-actor"><input type="text" id="nfoAddQ" placeholder="배우 목록에서 검색해 추가" autocomplete="off"></span><button class="btn secondary" type="button" id="nfoAv" style="padding:4px 10px;font-size:13px" hidden></button><span class="avc-st" id="nfoAvSt"></span><span id="nfoAddR" style="display:contents"></span></div>
     <div id="nfoFiles"></div>
   </div>
   <div class="avc-box avc-cover" id="avcCover">
@@ -473,7 +474,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     manual = {}; editK = ''; HAND.forEach(k => { if (d.manual && d.manual[k]) manual[k] = d.manual[k]; });
     (d.checks || []).forEach(k => { if (NFOROW[k]) nfoOn[k] = true; });   // as they were ticked the last time
     copyRows();
-    nfoStart(d.code, (av && av.cast) || [], r.actresses || [], (av && av.people) || []);
+    // the cast: avdbs', else r18.dev's, else missav's
+    nfoStart(d.code, (av && av.cast) || [], (r.actresses || []).length ? r.actresses : missavCast(mi['女優']), (av && av.people) || [], !d.saved);
     trOn(true);
     for (const m of ['gemma', 'tg']) if (d.ko && d.ko[m] && d.ko[m].ko) { kos[m] = d.ko[m]; showKo(m, d.ko[m]); }   // translations made before
     if (!kos[used()]) { const other = Object.keys(kos)[0]; if (other) document.querySelector('[name=avcUse][value=' + other + ']').checked = true; }   // the one there is
@@ -592,11 +594,66 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   // where the shown photo is from; "저장본" = the site no longer shows it, this site's copy is all there is
   const SRCN = { manual: '수동', avdbs: 'avdbs', dmm: 'DMM' };
   const srcTag = (a, s) => SRCN[s] + ((a.gone || []).includes(s) ? ' 저장본' : '');
-  let matched = [], vfiles = [];
+  let matched = [], vfiles = [], avRun = 0;
+  // missav's 女優 row -> [{kanji, alias}]: "晶エリー（新井エリー、大沢佑香）, 篠田ゆう"
+  const missavCast = s => (s || '').split(/,(?![^（(]*[）)])/).map(t => t.trim()).filter(Boolean).map(t => {
+    const m = t.match(/^([^（(]+?)\s*(?:[（(]([^）)]*)[）)])?$/);
+    return m ? { kanji: m[1].trim(), alias: (m[2] || '').split(/[、,\/]/).map(x => x.trim()).filter(Boolean) } : { kanji: t };
+  });
+  // matched actors still under a Japanese name, or without any photo
+  const avNeed = () => matched.filter(a => a.id && !a.asked && a.name !== 'LTX' && (!/[\uac00-\ud7a3]/.test(a.name) || !a.src));
+  // each of them from avdbs (name in Korean, photo), from DMM when avdbs has none. avdbs answers "none" to everything after
+  // about five searches in a row: the first four at once, then one every 20 s; a "none" after those is asked again a minute later
+  async function avFill() {
+    const code = rows.code, run = avRun = Date.now(), wait = s => new Promise(r => setTimeout(r, s * 1000));
+    const on = () => avRun === run && rows.code === code;
+    const list = avNeed(); let ok = 0, n = 0;
+    paintNfo();
+    for (const a of list) {
+      if (!on()) return;
+      n++;
+      $('nfoAvSt').textContent = `배우 정보 ${n} / ${list.length}: ${a.name}` + (list.length > 4 ? ' (20초에 한 명)' : '');
+      const q = a.name_ja || a.name;
+      let x = await extActor(q);
+      if (!x.person && n > 4 && on()) { await wait(60); if (on()) x = await extActor(q); }
+      if (!on()) return;
+      let b = null;
+      try {
+        if (x.person) b = (await api(U.match, { cast: [x.person.name], people: [x.person], jp: [{ kanji: a.name_ja || (/[\uac00-\ud7a3]/.test(a.name) ? '' : a.name), kana: a.name_kana, romaji: a.name_romaji }], drop: a.made ? a.id : 0 })).actors[0];
+        if (!(b || a).src) { const j = await api('<?= site_url('avcode/actors/dmm') ?>', { id: (b || a).id }); if (j.found) b = j.actor; }
+      } catch (e) {}
+      if (!on()) return;
+      const i = matched.findIndex(m => m.id === a.id);
+      if (i >= 0) { if (b && matched.some((m, k) => k !== i && m.id === b.id)) matched.splice(i, 1); else matched[i] = { ...(b || a), made: a.made, asked: true }; }
+      if (b) ok++;
+      paintNfo();
+      if (n < list.length) await wait(n < 4 ? 3 : 20);
+    }
+    avRun = 0; paintNfo(); acLoad();
+    $('nfoAvSt').textContent = list.length ? `배우 정보 채움 ${ok} / ${list.length}명` : '';
+  }
+  $('nfoAv').addEventListener('click', ev => { ev.stopPropagation(); matched.forEach(a => { delete a.asked; }); avFill(); });
+  // the server's actor list searched by any of the names; a click puts the actor into this NFO's list
+  let addT, addL = [];
+  const addShow = () => { $('nfoAddR').innerHTML = addL.map((a, k) => `<button type="button" class="nfo-actor" style="border:0;cursor:pointer;color:inherit;font:inherit" data-add="${k}"><img src="${esc(pic(a))}" alt="" loading="lazy"><b>${esc(a.name)}</b><small>${esc(a.name_ja || '')}</small></button>`).join('') || ($('nfoAddQ').value.trim() ? '<span class="avc-st">목록에 없음</span>' : ''); };
+  const addFind = async () => {
+    const q = $('nfoAddQ').value.trim();
+    let l = [];
+    if (q) try { l = (await api(U.actors + '?q=' + encodeURIComponent(q))).actors || []; } catch (e) {}
+    if (q !== $('nfoAddQ').value.trim()) return;
+    addL = l.filter(a => !matched.some(m => m.id === a.id)).slice(0, 12); addShow();
+  };
+  $('nfoAddQ').addEventListener('input', () => { clearTimeout(addT); addT = setTimeout(addFind, 250); });
+  $('nfoAddR').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-add]'); if (!b) return;
+    ev.stopPropagation();
+    matched.push(addL[+b.dataset.add]); $('nfoAddQ').value = ''; addL = []; addShow(); paintNfo(); $('nfoAddQ').focus();
+  });
   function paintNfo() {
     $('nfoMatched').innerHTML = matched.length ? matched.map((a, k) => `<span class="nfo-actor"><img src="${esc(pic(a))}" alt="" loading="lazy"><b>${esc(a.name)}</b>` +
       `<small>${esc(a.name_ja || '')}</small>${a.src ? `<span class="tag${a.src === 'manual' ? ' on' : ''}">${srcTag(a, a.src)}</span>` : ''}${a.made ? '<span class="tag">새로 만듦</span>' : ''}<button type="button" data-drop="${k}" title="이번 NFO에서 빼기">×</button></span>`).join('')
-      : '<span class="avc-st">매칭된 배우 없음 (avdbs, r18.dev에 출연 정보가 없음)</span>';
+      : '<span class="avc-st">매칭된 배우 없음 (avdbs, r18.dev, missav에 출연 정보가 없음)</span>';
+    const need = avNeed().length; $('nfoAv').hidden = !need || avRun; $('nfoAv').textContent = 'avdbs / DMM으로 배우 채우기 (' + need + ')';
     // a split work is one row: its parts share one NFO (folder name) and one poster.jpg
     const groups = [];
     vfiles.forEach((f, i) => {
@@ -645,7 +702,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   const ltxKeep = () => { if (rows.code) api('<?= site_url('avcode/record') ?>', { code: rows.code, ltx: $('nfoLtx').checked }).catch(() => {}); };
   $('nfoLtx').addEventListener('change', () => { ltxKeep(); if ($('nfoLtx').checked) ltxAdd(); else { matched = matched.filter(a => a.name !== 'LTX'); paintNfo(); } });
   $('nfoLtx').addEventListener('click', ev => ev.stopPropagation());
-  async function nfoStart(code, cast, jp, people) {
+  async function nfoStart(code, cast, jp, people, fresh) {
+    avRun = 0; $('nfoAvSt').textContent = ''; $('nfoAddQ').value = ''; addL = []; addShow();
     $('nfoBox').hidden = false; matched = []; vfiles = []; paintNfo();
     $('nfoSt').textContent = '배우 매칭, 영상 찾는 중...';
     try {
@@ -656,6 +714,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       nfoFound(f, code);
       if ($('nfoLtx').checked) ltxAdd();   // as kept with this code's record
       acLoad();
+      if (fresh && avNeed().length) avFill();   // a new search only; a kept record has the button
     } catch (e) { $('nfoSt').textContent = '실패: ' + e.message; }
   }
   const nfoFound = (f, code) => { $('nfoSt').textContent = !f.folders ? '등록 폴더가 없습니다: 페이지 아래 "등록 폴더"에 영상 폴더를 추가하세요'

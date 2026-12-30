@@ -48,6 +48,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const h = [...a.matchAll(new RegExp('>\\s*' + esc + '\\s*/\\s*([^/<]+?)\\s*(?:/\\s*([^<]+?)\\s*)?<', 'g'))]
         .find((m) => /[\u3040-\u30ff\u4e00-\u9fff]/.test(m[1]) && !/[\uac00-\ud7a3|]/.test(m[1]));
       if (h) { p.ja = h[1].trim(); p.en = /^[\x20-\x7e]*$/.test(h[2] || '') ? (h[2] || '').trim() : ''; }
+      if (!p.ja) {   // the page's own data block: "alternateName": [ "篠田ゆう", "Yu Shinoda" ]
+        const alt = [...((a.match(/"alternateName"\s*:\s*\[([^\]]*)\]/) || [])[1] || '').matchAll(/"([^"]+)"/g)].map((m) => m[1].trim());
+        p.ja = alt.find((x) => /[\u3040-\u30ff\u4e00-\u9fff]/.test(x)) || '';
+        if (!p.en) p.en = alt.find((x) => /^[\x20-\x7e]+$/.test(x)) || '';
+      }
+      p.ja = p.ja.replace(/\s*[（(].*$/, '');   // "晶エリー（新井エリー、大沢佑香）": the other names are not part of it
+      p.en = p.en.replace(/\s*\(.*$/, '');
       const og = (a.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/) || [])[1] || '';
       if (/^https:\/\/[a-z0-9]+\.avdbs\.com\/actor\//.test(og)) {
         const r = await fetch(og);
@@ -73,6 +80,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       await (await fetch(AV + '/menu/search.php?kwd=' + kw + '&seq=' + j.seq, opt)).text();
       const h = await (await fetch(AV + '/w2017/page/search/search_actor.php?kwd=' + kw + '&seq=' + j.seq, { ...opt, headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
       // the Korean name's own line (<p class="k_name">); the part that matched the search is wrapped in a <span>, so tags come off first
+      const plain = (t) => t.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+      // a Japanese name (1.21.0): in the line under it, "Eri Akira (Yuka Osawa)(晶エリー（新井エリー、大沢佑香）)"; the main name first, then the others
+      if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(name)) {
+        const list = [...h.matchAll(/class=["']k_name["'][^>]*>\s*<a[^>]*actor_idx=(\d+)[^>]*>([\s\S]*?)<\/a>[\s\S]*?class=["']e_name[^>]*>([\s\S]*?)<\/a>/g)]
+          .map((m) => ({ idx: m[1], ko: plain(m[2]), ja: (plain(m[3]).match(/\(([^()]*[\u3040-\u30ff\u4e00-\u9fff][^()]*)\)$/) || [])[1] || '' }))
+          .map((x) => ({ ...x, all: x.ja.split(/[（）、,\/]/).map((t) => t.trim()).filter(Boolean) }));
+        const x = list.find((x) => x.all[0] === name) || list.find((x) => x.all.includes(name));
+        if (!x) return { error: 'avdbs에 "' + name + '" 이름의 배우 없음' };
+        return { person: await avActor(x.ko, x.idx) };
+      }
       const hit = [...h.matchAll(/class=["']k_name["'][^>]*>\s*<a[^>]*actor_idx=(\d+)[^>]*>([\s\S]*?)<\/a>/g)]
         .map((m) => [m[0], m[1], m[2].replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()]).find((m) => m[2] === name);
       if (!hit) return { error: 'avdbs에 "' + name + '" 이름의 배우 없음' };

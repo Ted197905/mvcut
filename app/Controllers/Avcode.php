@@ -15,6 +15,8 @@ class Avcode extends BaseController
     private const R18_DVD = 'https://r18.dev/videos/vod/movies/detail/-/dvd_id=%s/json';
     private const R18_COMBINED = 'https://r18.dev/videos/vod/movies/detail/-/combined=%s/json';
     private const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+    /** r18.dev is asked under our own name: Cloudflare there sends its check page to a request that says it is Chrome and is not (2026-12-30) */
+    private const UA_OWN = 'MVCut/1.0 (+https://mvcut.blackout.kr)';
     /** missav info rows, in page order */
     private const LABELS = ['配信開始日', '品番', 'タイトル', '女優', '男優', 'ジャンル', 'シリーズ', 'メーカー', '監督', 'レーベル'];
 
@@ -35,7 +37,7 @@ class Avcode extends BaseController
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5, CURLOPT_TIMEOUT => $timeout,
-            CURLOPT_ENCODING => '', CURLOPT_USERAGENT => self::UA,
+            CURLOPT_ENCODING => '', CURLOPT_USERAGENT => str_starts_with($url, 'https://r18.dev/') ? self::UA_OWN : self::UA,
             CURLOPT_HTTPHEADER => ['Accept-Language: ja,ko;q=0.9,en;q=0.8'],
         ]);
         $body = curl_exec($ch);
@@ -767,6 +769,8 @@ class Avcode extends BaseController
      * when avdbs has none. "img" present but empty means the extension looked and found none: a copy kept from before
      * is then marked as all there is (img_gone), and the same for DMM. Without "img" (a search shown from its record)
      * nothing about the photos changes. Without cast (no extension) the Japanese names are the names.
+     * jp may come from missav instead ({kanji, alias: [other names]}). drop: an actor this search has just made under the
+     * Japanese name, taken out when avdbs' name turns out to be another row's.
      */
     public function actorMatch()
     {
@@ -801,6 +805,14 @@ class Avcode extends BaseController
             $names = ['name_ja' => $cut($p['ja'] ?? '') ?: $cut($j['kanji'] ?? ''), 'name_kana' => $cut($j['kana'] ?? ''), 'name_romaji' => $cut($p['en'] ?? '') ?: $cut($j['romaji'] ?? '')];
             $row = $db->table('av_actors')->where('name', $name)->get()->getRowArray();
             if (! $row && $names['name_ja'] !== '') $row = $db->table('av_actors')->where('name_ja', $names['name_ja'])->get()->getRowArray();
+            $alias = array_values(array_filter(array_map($cut, (array) ($j['alias'] ?? []))));
+            if (! $row && $alias) $row = $db->table('av_actors')->groupStart()->whereIn('name_ja', $alias)->orWhereIn('name', $alias)->groupEnd()->get()->getRowArray();
+            // rows that have the Korean name alone: the one that sounds the same, when there is exactly one
+            if (! $row && ($snd = self::sound($names['name_romaji'])) !== '') {
+                $noJa ??= $db->table('av_actors')->where('name_ja', '')->get()->getResultArray();
+                $same = array_values(array_filter($noJa, static fn ($r) => preg_match('/\p{Hangul}/u', $r['name']) && self::sound(self::hangulRomaji($r['name'])) === $snd));
+                if (count($same) === 1) $row = $db->table('av_actors')->where('id', $same[0]['id'])->get()->getRowArray();
+            }
             $made = false;
             $now = gmdate('Y-m-d H:i:s');
             if (! $row) {
@@ -832,6 +844,12 @@ class Avcode extends BaseController
             if ($set) { $row['updated_at'] = $now; $db->table('av_actors')->where('id', $row['id'])->update($set + ['updated_at' => $now]); }
             elseif ($fresh) { $row['updated_at'] = $now; $db->table('av_actors')->where('id', $row['id'])->update(['updated_at' => $now]); }   // same type, new bytes
             $out[] = self::actorOut($row) + ['made' => $made];
+        }
+        $drop = (int) ($in['drop'] ?? 0);
+        if ($drop && count($out) === 1 && $out[0]['id'] !== $drop && ($old = $db->table('av_actors')->where('id', $drop)->get()->getRowArray())
+            && $old['img_manual'] === '' && ! preg_match('/\p{Hangul}/u', $old['name']) && strtotime($old['created_at'] . ' UTC') > time() - 3600) {
+            $db->table('av_actors')->where('id', $drop)->delete();
+            foreach (glob(WRITEPATH . 'actors/' . $drop . '-*') ?: [] as $f) @unlink($f);
         }
         return $this->response->setJSON(['actors' => $out]);
     }
