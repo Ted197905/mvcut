@@ -601,22 +601,29 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     return m ? { kanji: m[1].trim(), alias: (m[2] || '').split(/[、,\/]/).map(x => x.trim()).filter(Boolean) } : { kanji: t };
   });
   // matched actors still under a Japanese name, or without any photo
-  const avNeed = () => matched.filter(a => a.id && !a.asked && a.name !== 'LTX' && (!/[\uac00-\ud7a3]/.test(a.name) || !a.src));
-  // each of them from avdbs (name in Korean, photo), from DMM when avdbs has none. avdbs answers "none" to everything after
-  // about five searches in a row: the first four at once, then one every 20 s; a "none" after those is asked again a minute later
+  const avLack = a => a.name !== 'LTX' && (!/[\uac00-\ud7a3]/.test(a.name) || !a.src);
+  const avNeed = () => matched.filter(a => a.id && !a.asked && avLack(a));
+  // each of them from avdbs (name in Korean, photo), from DMM when avdbs has none. AV_MAX actors a run, 10 s
+  // apart: on 2026-12-30 some twenty in ten minutes brought avdbs' robot check and its warning of an IP ban
+  const AV_MAX = 4;
+  const avStop = v => { try { if (v === undefined) return localStorage.getItem('avdbsStop') === new Date().toDateString(); v ? localStorage.setItem('avdbsStop', new Date().toDateString()) : localStorage.removeItem('avdbsStop'); } catch (e) {} return false; };
   async function avFill() {
     const code = rows.code, run = avRun = Date.now(), wait = s => new Promise(r => setTimeout(r, s * 1000));
     const on = () => avRun === run && rows.code === code;
-    const list = avNeed(); let ok = 0, n = 0;
+    const all = avNeed(), list = all.slice(0, AV_MAX); let ok = 0, n = 0;
     paintNfo();
     for (const a of list) {
       if (!on()) return;
       n++;
-      $('nfoAvSt').textContent = `배우 정보 ${n} / ${list.length}: ${a.name}` + (list.length > 4 ? ' (20초에 한 명)' : '');
+      $('nfoAvSt').textContent = `배우 정보 ${n} / ${list.length}: ${a.name}`;
       const q = (a.name_ja || a.name).replace(/\s*[（(].*$/, '');
-      let x = await extActor(q);
-      if (!x.person && n > 4 && on()) { await wait(60); if (on()) x = await extActor(q); }
+      const x = await extActor(q);
       if (!on()) return;
+      if (/검색 번호/.test(x.error || '')) {   // avdbs refuses this browser's searches for now: no more of them, the rest stays for the button
+        avRun = 0; avStop(true); paintNfo(); acLoad();
+        $('nfoAvSt').textContent = 'avdbs가 확인 화면을 보내서 멈춤 (오늘은 자동 조회 안 함). 크롬에서 avdbs.com을 열어 직접 확인한 뒤 버튼을 누르세요';
+        return;
+      }
       let b = null;
       try {
         if (x.person) b = (await api(U.match, { cast: [x.person.name], people: [x.person], jp: [{ kanji: a.name_ja || (/[\uac00-\ud7a3]/.test(a.name) ? '' : a.name), kana: a.name_kana, romaji: a.name_romaji }], drop: a.id })).actors[0];
@@ -627,12 +634,12 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       if (i >= 0) { if (b && matched.some((m, k) => k !== i && m.id === b.id)) matched.splice(i, 1); else matched[i] = { ...(b || a), made: a.made, asked: true }; }
       if (b) ok++;
       paintNfo();
-      if (n < list.length) await wait(n < 4 ? 3 : 20);
+      if (n < list.length) await wait(10);
     }
     avRun = 0; paintNfo(); acLoad();
-    $('nfoAvSt').textContent = list.length ? `배우 정보 채움 ${ok} / ${list.length}명` : '';
+    $('nfoAvSt').textContent = list.length ? `배우 정보 채움 ${ok} / ${list.length}명` + (all.length > list.length ? ` · 남은 ${all.length - list.length}명은 버튼으로 (한 번에 ${AV_MAX}명)` : '') : '';
   }
-  $('nfoAv').addEventListener('click', ev => { ev.stopPropagation(); matched.forEach(a => { delete a.asked; }); avFill(); });
+  $('nfoAv').addEventListener('click', ev => { ev.stopPropagation(); avStop(false); if (!matched.some(a => a.id && !a.asked && avLack(a))) matched.forEach(a => { delete a.asked; }); avFill(); });
   // the server's actor list searched by any of the names; a click puts the actor into this NFO's list
   let addT, addL = [];
   const addShow = () => { $('nfoAddR').innerHTML = addL.map((a, k) => `<button type="button" class="nfo-actor" style="border:0;cursor:pointer;color:inherit;font:inherit" data-add="${k}"><img src="${esc(pic(a))}" alt="" loading="lazy"><b>${esc(a.name)}</b><small>${esc(a.name_ja || '')}</small></button>`).join('') || ($('nfoAddQ').value.trim() ? '<span class="avc-st">목록에 없음</span>' : ''); };
@@ -653,7 +660,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     $('nfoMatched').innerHTML = matched.length ? matched.map((a, k) => `<span class="nfo-actor"><img src="${esc(pic(a))}" alt="" loading="lazy"><b>${esc(a.name)}</b>` +
       `<small>${esc(a.name_ja || '')}</small>${a.src ? `<span class="tag${a.src === 'manual' ? ' on' : ''}">${srcTag(a, a.src)}</span>` : ''}${a.made ? '<span class="tag">새로 만듦</span>' : ''}<button type="button" data-drop="${k}" title="이번 NFO에서 빼기">×</button></span>`).join('')
       : '<span class="avc-st">매칭된 배우 없음 (avdbs, r18.dev, missav에 출연 정보가 없음)</span>';
-    const need = avNeed().length; $('nfoAv').hidden = !need || avRun; $('nfoAv').textContent = 'avdbs / DMM으로 배우 채우기 (' + need + ')';
+    const need = matched.filter(a => a.id && avLack(a)).length; $('nfoAv').hidden = !need || avRun; $('nfoAv').textContent = 'avdbs / DMM으로 배우 채우기 (' + need + ')';
     // a split work is one row: its parts share one NFO (folder name) and one poster.jpg
     const groups = [];
     vfiles.forEach((f, i) => {
@@ -714,7 +721,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       nfoFound(f, code);
       if ($('nfoLtx').checked) ltxAdd();   // as kept with this code's record
       acLoad();
-      if (fresh && avNeed().length) avFill();   // a new search only; a kept record has the button
+      if (fresh && avNeed().length && !avStop()) avFill();   // a new search only; a kept record has the button
     } catch (e) { $('nfoSt').textContent = '실패: ' + e.message; }
   }
   const nfoFound = (f, code) => { $('nfoSt').textContent = !f.folders ? '등록 폴더가 없습니다: 페이지 아래 "등록 폴더"에 영상 폴더를 추가하세요'
@@ -1152,7 +1159,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     if (!a.id) return false;
     say('avdbs 읽는 중...');
     const x = await extActor(a.name);
-    if (!x.person) { say(x.error || '실패'); return false; }
+    if (!x.person) { say(x.error || '실패'); if (/검색 번호/.test(x.error || '')) acBusy = false; return false; }   // the check page: the whole-list run ends
     try {
       const j = await api(U.match, { cast: [a.name], people: [x.person], jp: [] });
       const n = j.actors[0];
