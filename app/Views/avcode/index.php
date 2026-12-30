@@ -475,7 +475,7 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     (d.checks || []).forEach(k => { if (NFOROW[k]) nfoOn[k] = true; });   // as they were ticked the last time
     copyRows();
     // the cast: avdbs', else r18.dev's, else missav's
-    nfoStart(d.code, (av && av.cast) || [], (r.actresses || []).length ? r.actresses : missavCast(mi['女優']), (av && av.people) || [], !d.saved);
+    nfoStart(d.code, (av && av.cast) || [], (r.actresses || []).length ? r.actresses.map(a => ({ ...a, ...missavCast(a.kanji)[0] })) : missavCast(mi['女優']), (av && av.people) || [], !d.saved);
     trOn(true);
     for (const m of ['gemma', 'tg']) if (d.ko && d.ko[m] && d.ko[m].ko) { kos[m] = d.ko[m]; showKo(m, d.ko[m]); }   // translations made before
     if (!kos[used()]) { const other = Object.keys(kos)[0]; if (other) document.querySelector('[name=avcUse][value=' + other + ']').checked = true; }   // the one there is
@@ -613,13 +613,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       if (!on()) return;
       n++;
       $('nfoAvSt').textContent = `배우 정보 ${n} / ${list.length}: ${a.name}` + (list.length > 4 ? ' (20초에 한 명)' : '');
-      const q = a.name_ja || a.name;
+      const q = (a.name_ja || a.name).replace(/\s*[（(].*$/, '');
       let x = await extActor(q);
       if (!x.person && n > 4 && on()) { await wait(60); if (on()) x = await extActor(q); }
       if (!on()) return;
       let b = null;
       try {
-        if (x.person) b = (await api(U.match, { cast: [x.person.name], people: [x.person], jp: [{ kanji: a.name_ja || (/[\uac00-\ud7a3]/.test(a.name) ? '' : a.name), kana: a.name_kana, romaji: a.name_romaji }], drop: a.made ? a.id : 0 })).actors[0];
+        if (x.person) b = (await api(U.match, { cast: [x.person.name], people: [x.person], jp: [{ kanji: a.name_ja || (/[\uac00-\ud7a3]/.test(a.name) ? '' : a.name), kana: a.name_kana, romaji: a.name_romaji }], drop: a.id })).actors[0];
         if (!(b || a).src) { const j = await api('<?= site_url('avcode/actors/dmm') ?>', { id: (b || a).id }); if (j.found) b = j.actor; }
       } catch (e) {}
       if (!on()) return;
