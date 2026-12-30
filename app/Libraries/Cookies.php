@@ -17,12 +17,14 @@ class Cookies
         // _waftokenid is TikTok's bot-check token bound to the browser it came from; sent from the
         // server it gets every page answered with 403, so it is dropped on upload
         'tiktok'    => ['label' => 'TikTok',    'domains' => ['tiktok.com'], 'site' => 'https://www.tiktok.com/', 'session' => ['sessionid'], 'drop' => ['_waftokenid']],
+        // sent for age-restricted videos only (MediaSupport::ytdlpRun). own: the rows of youtube.com alone are kept, not the Google account's
+        'youtube'   => ['label' => 'YouTube (연령 제한 영상)', 'domains' => ['youtube.com'], 'site' => 'https://www.youtube.com/', 'session' => ['LOGIN_INFO', '__Secure-3PSID'], 'own' => true],
         // a second X account used only by the X watch restriction checks (never the watched account)
         'xprobe'    => ['label' => 'X 부계정 (가져오기 보조)', 'domains' => ['x.com', 'twitter.com'], 'site' => 'https://x.com/', 'session' => ['auth_token', 'ct0']],
     ];
 
     /** Cookies that carry the session; used for the expiry readout. */
-    private const SESSION_COOKIES = ['sessionid', 'ds_user_id', 'csrftoken', 'c_user', 'xs', 'auth_token', 'sid_tt'];
+    private const SESSION_COOKIES = ['sessionid', 'ds_user_id', 'csrftoken', 'c_user', 'xs', 'auth_token', 'sid_tt', 'LOGIN_INFO', '__Secure-3PSID'];
 
     public static function known(string $platform): bool
     {
@@ -95,6 +97,7 @@ class Cookies
         }
         $drop = self::PLATFORMS[$platform]['drop'] ?? [];
         if ($drop) $rows = array_values(array_filter($rows, static fn ($r) => ! in_array($r['name'], $drop, true)));
+        if (! empty(self::PLATFORMS[$platform]['own'])) $rows = array_values(array_filter($rows, static fn ($r) => (bool) preg_match('/(^|\.)(' . implode('|', array_map('preg_quote', $domains)) . ')$/', $r['domain'])));
         $p = self::path($platform);
         $dir = dirname($p);
         if (! is_dir($dir) && ! @mkdir($dir, 0770, true)) return '서버에 ' . basename($dir) . ' 디렉터리를 만들 수 없습니다.';

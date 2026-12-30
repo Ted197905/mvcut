@@ -185,6 +185,7 @@
         <li>Chrome에 쿠키 내보내기 확장을 설치합니다 (예: Get cookies.txt LOCALLY).</li>
         <li>해당 사이트에 로그인한 상태에서 확장 아이콘을 눌러 Netscape 형식으로 Export 합니다.</li>
         <li>내려받은 <code>cookies.txt</code>를 위에서 업로드합니다.</li>
+        <li>YouTube는 쿠키가 자주 바뀝니다. 시크릿 창에서 로그인해 내보낸 뒤, 로그아웃하지 말고 그 창을 바로 닫으면 오래 갑니다.</li>
       </ol>
       <p class="muted small">쿠키는 보통 수주에서 수개월 뒤 만료됩니다. 가져오기가 실패하면 이 화면에 다시 발급하라고 표시됩니다.</p>
     </details>

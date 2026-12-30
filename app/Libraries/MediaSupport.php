@@ -110,7 +110,15 @@ class MediaSupport
     public static function ytdlpRun(array $args, string $platform, int $timeout, ?callable $onLine = null, int $idle = 0): array
     {
         $c = self::cookieFile($platform);
-        $r = Ffmpeg::run($c ? [...$args, '--cookies', $c] : $args, $timeout, [], $onLine, $idle);
+        $r = Ffmpeg::run($c && $platform !== 'youtube' ? [...$args, '--cookies', $c] : $args, $timeout, [], $onLine, $idle);
+        // YouTube: signed in only for a video that asks for the age, so the account is not behind every download
+        if ($platform === 'youtube' && $r['code'] !== 0 && str_contains($r['stderr'], 'confirm your age')) {
+            if ($c) {
+                $r = Ffmpeg::run([...$args, '--cookies', $c], $timeout, [], $onLine, $idle);
+                if ($r['code'] !== 0) $r['stderr'] = "YouTube 로그인 쿠키로도 받지 못했습니다 (쿠키 만료 또는 성인인증 안 된 계정).\n" . $r['stderr'];
+                else Cookies::clearFailure('youtube');
+            } else $r['stderr'] = "연령 제한 영상입니다. 설정에서 성인인증된 계정의 YouTube 로그인 쿠키를 등록한 뒤 재시도하세요.\n" . $r['stderr'];
+        }
         if ($platform === 'x' && $r['code'] !== 0 && str_contains($r['stderr'], 'Could not authenticate')
             && ($p = self::cookieFile('xprobe')) && $p !== $c) {
             $r = Ffmpeg::run([...$args, '--cookies', $p], $timeout);
