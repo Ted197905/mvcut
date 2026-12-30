@@ -1158,11 +1158,14 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     const a = acts.find(x => x.id === id) || {}, say = t => { a._note = t; const st = document.querySelector(`.act-row[data-id="${id}"] .avc-st`); if (st) st.textContent = t; };
     if (!a.id) return false;
     say('avdbs 읽는 중...');
-    const x = await extActor(a.name);
+    const x = await extActor(a.name.replace(/\s*（.*$/, ''));
     if (!x.person) { say(x.error || '실패'); if (/검색 번호/.test(x.error || '')) acBusy = false; return false; }   // the check page: the whole-list run ends
     try {
-      const j = await api(U.match, { cast: [a.name], people: [x.person], jp: [] });
+      // asked by a Japanese name, avdbs answers under the Korean one: that is the name to match its page by
+      const ja = a.name_ja || (/[\uac00-\ud7a3]/.test(a.name) ? '' : a.name);
+      const j = await api(U.match, { cast: [x.person.name], people: [x.person], jp: ja ? [{ kanji: ja, kana: a.name_kana, romaji: a.name_romaji }] : [], drop: a.id });
       const n = j.actors[0];
+      if (n.id !== a.id) { say('같은 배우가 이미 있음: ' + n.name + ' (그쪽을 갱신함)'); acLoad(); return true; }
       acPut(n, n.imgs.avdbs ? 'avdbs 갱신됨' + ((n.gone || []).includes('avdbs') ? ' (avdbs에 사진 없음: 저장본)' : '') : 'avdbs에 사진 없음');
       return true;
     } catch (e) { say('실패: ' + e.message); return false; }

@@ -804,7 +804,7 @@ class Avcode extends BaseController
             $p = $people[$name] ?? [];
             $names = ['name_ja' => $cut($p['ja'] ?? '') ?: $cut($j['kanji'] ?? ''), 'name_kana' => $cut($j['kana'] ?? ''), 'name_romaji' => $cut($p['en'] ?? '') ?: $cut($j['romaji'] ?? '')];
             $row = $db->table('av_actors')->where('name', $name)->get()->getRowArray();
-            if (! $row && $names['name_ja'] !== '') $row = $db->table('av_actors')->where('name_ja', $names['name_ja'])->get()->getRowArray();
+            if (! $row && $names['name_ja'] !== '') $row = $db->table('av_actors')->where('name_ja', $names['name_ja'])->orWhere('name', $names['name_ja'])->get()->getRowArray();
             $alias = array_values(array_filter(array_map($cut, (array) ($j['alias'] ?? []))));
             if (! $row && $alias) $row = $db->table('av_actors')->groupStart()->whereIn('name_ja', $alias)->orWhereIn('name', $alias)->groupEnd()->get()->getRowArray();
             // rows that have the Korean name alone: the one that sounds the same, when there is exactly one
