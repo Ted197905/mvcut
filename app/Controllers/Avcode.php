@@ -813,6 +813,12 @@ class Avcode extends BaseController
                 $same = array_values(array_filter($noJa, static fn ($r) => preg_match('/\p{Hangul}/u', $r['name']) && self::sound(self::hangulRomaji($r['name'])) === $snd));
                 if (count($same) === 1) $row = $db->table('av_actors')->where('id', $same[0]['id'])->get()->getRowArray();
             }
+            // the other way round: a Korean name alone, and one row under a Japanese name that sounds the same (it gets the Korean name below)
+            if (! $row && $names['name_ja'] === '' && ($snd = self::hangulSound($name)) !== '') {
+                $jaOnly ??= array_filter($db->table('av_actors')->where('name_romaji !=', '')->get()->getResultArray(), static fn ($r) => ! preg_match('/\p{Hangul}/u', $r['name']));
+                $same = array_values(array_filter($jaOnly, static fn ($r) => self::sound($r['name_romaji']) === $snd));
+                if (count($same) === 1) $row = $db->table('av_actors')->where('id', $same[0]['id'])->get()->getRowArray();
+            }
             $made = false;
             $now = gmdate('Y-m-d H:i:s');
             if (! $row) {
@@ -874,10 +880,104 @@ class Avcode extends BaseController
         $db = db_connect();
         $row['updated_at'] = gmdate('Y-m-d H:i:s');
         $id = (int) ($in['id'] ?? 0);
+        if (! $id) {
+            $t = $db->table('av_actors')->where('name', $row['name']);
+            if ($row['name_ja'] !== '') $t->orWhere('name_ja', $row['name_ja']);
+            if ($was = $t->get()->getRowArray()) return $this->response->setStatusCode(409)->setJSON(['error' => '이미 있는 배우: ' . $was['name'] . ($was['name_ja'] !== '' ? ' (' . $was['name_ja'] . ')' : '')]);
+        }
         if ($id) $db->table('av_actors')->where('id', $id)->update($row);
         else { $db->table('av_actors')->insert($row + ['created_at' => $row['updated_at']]); $id = (int) $db->insertID(); }
         $a = $db->table('av_actors')->where('id', $id)->get()->getRowArray();
         return $a ? $this->response->setJSON(['actor' => self::actorOut($a)]) : $this->response->setStatusCode(404)->setJSON(['error' => '없는 배우']);
+    }
+
+    /** a Korean name's sounds, '' when it is not in Hangul */
+    private static function hangulSound(string $name): string
+    {
+        return preg_match('/\p{Hangul}/u', $name) ? self::sound(self::hangulRomaji(preg_replace('/\s*[(（].*$/u', '', $name))) : '';
+    }
+
+    /** rows of one actor, the one to keep first: a Korean name, then the more photos, then the older row */
+    private static function keepOrder(array $rows): array
+    {
+        $rank = static fn (array $a) => [preg_match('/\p{Hangul}/u', $a['name']) ? 0 : 1, -count(array_filter([$a['img_manual'], $a['img_avdbs'], $a['img_dmm']])), (int) $a['id']];
+        usort($rows, static fn ($a, $b) => $rank($a) <=> $rank($b));
+        return $rows;
+    }
+
+    /**
+     * GET /avcode/actors/dups -> {groups: [[actor, ...], ...]}, each group rows that look like one actor, the one to keep
+     * first: the same Japanese name, the same name, or a Korean name without a Japanese one that sounds like a row's romaji.
+     */
+    public function actorDups()
+    {
+        $rows = array_column(db_connect()->table('av_actors')->where('name !=', 'LTX')->get()->getResultArray(), null, 'id');
+        $plain = static fn (string $s) => preg_replace('/\s+|\s*[(（].*$/u', '', $s);
+        $keys = $up = [];
+        foreach ($rows as $id => $a) {
+            $up[$id] = $id;
+            $ko = (bool) preg_match('/\p{Hangul}/u', $a['name']);
+            $keys['n' . $plain($a['name'])][] = $id;
+            if ($a['name_ja'] !== '') $keys['n' . $plain($a['name_ja'])][] = $id;
+            if ($ko && $a['name_ja'] === '') $keys['s' . self::hangulSound($a['name'])][] = $id;
+            elseif (! $ko && $a['name_romaji'] !== '') $keys['s' . self::sound($a['name_romaji'])][] = $id;
+        }
+        $top = static function ($i) use (&$up) { while ($up[$i] !== $i) $i = $up[$i]; return $i; };
+        foreach ($keys as $k => $ids) if (strlen((string) $k) > 1) foreach ($ids as $i) $up[$top($i)] = $top($ids[0]);
+        $g = [];
+        foreach ($rows as $id => $a) $g[$top($id)][] = $a;
+        $g = array_values(array_filter($g, static fn ($x) => count($x) > 1));
+        return $this->response->setJSON(['groups' => array_map(static fn ($x) => array_map([self::class, 'actorOut'], self::keepOrder($x)), $g)]);
+    }
+
+    /**
+     * POST /avcode/actors/merge JSON {ids: [...], keep: id | 0} - several rows of one actor become one. The one kept (keep, else by
+     * keepOrder) takes the names and photos it lacks from the others. An NFO names a photo by the row's number, so the numbers
+     * that go keep answering with the kept actor's photo (writable/avcode-actormerged.json).
+     */
+    public function actorMerge()
+    {
+        $in = $this->request->getJSON(true) ?: [];
+        $db = db_connect();
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($in['ids'] ?? [])))));
+        $rows = $ids ? self::keepOrder($db->table('av_actors')->whereIn('id', $ids)->get()->getResultArray()) : [];
+        if (count($rows) < 2) return $this->response->setStatusCode(400)->setJSON(['error' => '합칠 배우를 2명 이상 고르세요.']);
+        $k = array_search((int) ($in['keep'] ?? 0), array_map('intval', array_column($rows, 'id')), true);
+        $keep = array_splice($rows, $k === false ? 0 : $k, 1)[0];
+        $moved = self::store('actormerged');
+        foreach ($rows as $o) {
+            foreach (['name_ja', 'name_kana', 'name_romaji'] as $c) if ($keep[$c] === '') $keep[$c] = $o[$c];
+            foreach (self::SRC as $s) {
+                if ($keep['img_' . $s] !== '' || $o['img_' . $s] === '') continue;
+                if (! @rename(self::photoFile($o, $s), WRITEPATH . 'actors/' . $keep['id'] . '-' . $s . '.' . $o['img_' . $s])) continue;
+                $keep['img_' . $s] = $o['img_' . $s];
+                if (in_array($s, explode(',', $o['img_gone']), true)) $keep['img_gone'] = trim($keep['img_gone'] . ',' . $s, ',');
+            }
+            foreach ($moved as $from => $to) if ((int) $to === (int) $o['id']) $moved[$from] = (int) $keep['id'];
+            $moved[$o['id']] = (int) $keep['id'];
+        }
+        $keep['updated_at'] = gmdate('Y-m-d H:i:s');
+        self::store('actormerged', $moved);
+        $db->transStart();
+        $db->table('av_actors')->where('id', $keep['id'])->update(array_intersect_key($keep, array_flip(['name_ja', 'name_kana', 'name_romaji', 'img_manual', 'img_avdbs', 'img_dmm', 'img_gone', 'updated_at'])));
+        self::actorsDrop(array_column($rows, 'id'));
+        $db->transComplete();
+        return $this->response->setJSON(['actor' => self::actorOut($db->table('av_actors')->where('id', $keep['id'])->get()->getRowArray()), 'gone' => array_map('intval', array_column($rows, 'id'))]);
+    }
+
+    /** POST /avcode/actors/delete JSON {ids: [...]} - the rows and their photos; an NFO that names such a photo shows none */
+    public function actorDelete()
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) (($this->request->getJSON(true) ?: [])['ids'] ?? [])))));
+        if (! $ids) return $this->response->setStatusCode(400)->setJSON(['error' => '지울 배우가 없습니다.']);
+        self::actorsDrop($ids);
+        return $this->response->setJSON(['gone' => $ids]);
+    }
+
+    private static function actorsDrop(array $ids): void
+    {
+        db_connect()->table('av_actors')->whereIn('id', $ids)->delete();
+        foreach ($ids as $id) foreach (glob(WRITEPATH . 'actors/' . (int) $id . '-*') ?: [] as $f) @unlink($f);
     }
 
     /** POST /avcode/actors/pick JSON {id, src: manual | avdbs | dmm | ''} - which kept photo is the actor's ('' = manual, avdbs, dmm in that order) */
@@ -1527,7 +1627,9 @@ class Avcode extends BaseController
     /** GET /actorimg/<actor id>.jpg - the actor's photo, whatever its real type; no login (Plex fetches it) */
     public function actorimg(string $img)
     {
-        $a = db_connect()->table('av_actors')->where('id', (int) $img)->get()->getRowArray();
+        $t = db_connect()->table('av_actors');
+        $a = $t->where('id', (int) $img)->get()->getRowArray();
+        if (! $a && ($to = (int) (self::store('actormerged')[(int) $img] ?? 0))) $a = $t->where('id', $to)->get()->getRowArray();   // merged into another
         $src = $a ? self::photoSrc($a) : '';
         if ($src === '' || ! is_file(self::photoFile($a, $src))) return $this->response->setStatusCode(404)->setBody('not found');
         return $this->response->setContentType(array_search($a['img_' . $src], self::IMG_EXT, true) ?: 'image/jpeg')->setHeader('Cache-Control', 'public, max-age=3600')->setBody((string) file_get_contents(self::photoFile($a, $src)));

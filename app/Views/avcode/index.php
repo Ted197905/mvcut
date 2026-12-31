@@ -226,6 +226,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
       <button class="btn secondary" type="button" id="acNew">새 배우</button>
       <button class="btn secondary" type="button" id="acAll" title="avdbs 사진이 아직 없는 배우를 20초에 한 명씩 갱신합니다 (avdbs가 연속 검색을 막아서 천천히)">avdbs로 전체 갱신</button>
     </div>
+    <div class="avc-bar" style="margin:6px 0;align-items:center">
+      <button class="btn secondary" type="button" id="acDup">중복 보기</button>
+      <button class="btn secondary" type="button" id="acMergeAll" hidden>전부 합치기</button>
+      <button class="btn secondary" type="button" id="acMergeSel" hidden></button>
+      <button class="btn secondary" type="button" id="acDelSel" hidden></button>
+      <span class="avc-st" id="acDupSt"></span>
+    </div>
     <div id="acList"></div>
   </div>
   </div>
@@ -1011,25 +1018,96 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
 
   // ---- 배우 관리
   let acts = [];
-  const acRow = a => `<div class="act-row" data-id="${a.id}"><img src="${esc(pic(a))}" alt="" loading="lazy">` +
+  const acSel = new Set();
+  const acRow = a => `<div class="act-row" data-id="${a.id}">${a.id ? `<input type="checkbox" data-asel${acSel.has(a.id) ? ' checked' : ''} title="합치기 / 삭제할 배우 선택">` : ''}<img src="${esc(pic(a))}" alt="" loading="lazy">` +
     ['name:이름 (NFO에 들어감)', 'name_ja:한자', 'name_kana:가나', 'name_romaji:영문'].map(x => { const [k, ph] = x.split(':'); return `<input type="text" data-k="${k}" value="${esc(a[k] || '')}" placeholder="${ph}">`; }).join('') +
     `<label class="btn secondary"${a.id ? '' : ' style="opacity:.4;pointer-events:none"'}>사진 올리기<input type="file" accept="image/jpeg,image/png,image/webp" hidden></label>` +
     `<button class="btn secondary" type="button" data-recrop${a.thumb ? '' : ' disabled'}>사진 자르기</button>` +
     `<button class="btn secondary" type="button" data-avdbs${a.id ? '' : ' disabled'}>avdbs 갱신</button>` +
     `<button class="btn secondary" type="button" data-dmm${a.id ? '' : ' disabled'}>DMM 조회</button>` +
-    `<button class="btn" type="button" data-asave>저장</button><span class="avc-st">${esc(a._note || '')}</span>` +
+    `<button class="btn" type="button" data-asave>저장</button>${a.id ? '<button class="btn secondary" type="button" data-adel>삭제</button>' : ''}<span class="avc-st">${esc(a._note || '')}</span>` +
     // the photos kept for this actor, the one in use marked; a click makes another one the actor's photo
     `<span class="act-srcs">` + ['manual', 'avdbs', 'dmm'].filter(k => (a.imgs || {})[k]).map(k =>
       `<button type="button" class="act-src${a.src === k ? ' on' : ''}" data-pick="${k}" title="이 사진을 사용"><img src="${esc(a.imgs[k])}" alt="" loading="lazy"><span class="tag${k === 'manual' ? ' on' : ''}">${srcTag(a, k)}</span></button>` +
       (k === 'manual' ? `<button type="button" class="act-del" data-unimg>수동 사진 삭제</button>` : '')).join('') + `</span></div>`;
-  const acPaint = () => { $('acList').innerHTML = acts.map(acRow).join(''); };
+  // 중복 보기: rows that look like one actor, by group (the first is the one kept); acSel: the rows ticked
+  let dupG = null;
+  const acPaint = () => {
+    if (dupG) dupG = dupG.map(g => g.map(x => acts.find(a => a.id === x.id)).filter(Boolean)).filter(g => g.length > 1);
+    $('acList').innerHTML = dupG ? dupG.map((g, k) => `<div style="border-top:2px solid var(--separator);padding:8px 0"><div class="avc-st" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn" type="button" data-gmerge="${k}">합치기</button>남길 이름: <b>${esc(g[0].name)}</b></div>${g.map(acRow).join('')}</div>`).join('') || '<div class="avc-st">중복된 배우 없음</div>'
+      : acts.map(acRow).join('');
+    [...acSel].forEach(id => { if (!acts.some(a => a.id === id)) acSel.delete(id); });
+    $('acDup').textContent = dupG ? '전체 보기' : '중복 보기';
+    $('acDupSt').textContent = dupG ? `중복 ${dupG.length}묶음 (한자가 같거나, 이름이 같거나, 한글 이름과 영문 발음이 같은 배우)` : '';
+    $('acMergeAll').hidden = !dupG || !dupG.length;
+    acBtns();
+  };
+  const acBtns = () => {
+    $('acMergeSel').hidden = acSel.size < 2; $('acMergeSel').textContent = `선택한 ${acSel.size}명을 한 배우로 합치기`;
+    $('acDelSel').hidden = !acSel.size; $('acDelSel').textContent = `선택한 ${acSel.size}명 삭제`;
+  };
+  const acSay = t => { $('acSt').textContent = t; };
+  // the first press asks, the second within a few seconds does it
+  const sure = (b, ask) => {
+    if (b.classList.contains('sure')) return true;
+    const t = b.textContent; b.classList.add('sure'); b.textContent = ask;
+    setTimeout(() => { if (b.isConnected && b.classList.contains('sure')) { b.classList.remove('sure'); b.textContent = t; } }, 4000);
+    return false;
+  };
+  const acGone = ids => { acts = acts.filter(a => !ids.includes(a.id)); $('acCount').textContent = Math.max(0, +$('acCount').textContent - ids.length); };
+  async function acMerge(ids) {   // -> the kept actor; the list and this search's matched actors follow
+    const j = await api('<?= site_url('avcode/actors/merge') ?>', { ids });
+    acGone(j.gone); acts = acts.map(a => a.id === j.actor.id ? j.actor : a);
+    const had = matched.length;
+    matched = matched.map(m => m.id === j.actor.id || j.gone.includes(m.id) ? { ...j.actor, made: m.made } : m).filter((m, i, l) => !m.id || l.findIndex(x => x.id === m.id) === i);
+    if (had) paintNfo();
+    return j.actor;
+  }
+  async function acDelete(ids) {
+    try {
+      const j = await api('<?= site_url('avcode/actors/delete') ?>', { ids });
+      acGone(j.gone); matched = matched.filter(m => !j.gone.includes(m.id)); acPaint(); paintNfo(); acSay(j.gone.length + '명 삭제됨');
+    } catch (e) { acSay('삭제 실패: ' + e.message); }
+  }
+  $('acDup').addEventListener('click', async () => {
+    if (dupG) { dupG = null; acLoad(); return; }
+    try { dupG = (await api('<?= site_url('avcode/actors/dups') ?>')).groups; acts = dupG.flat(); acPaint(); } catch (e) { acSay('실패: ' + e.message); }
+  });
+  $('acMergeSel').addEventListener('click', async ev => {
+    if (!sure(ev.currentTarget, '한 번 더 누르면 합침')) return;
+    ev.currentTarget.classList.remove('sure');
+    try { const a = await acMerge([...acSel]); acSel.clear(); acPaint(); acSay('합침: ' + a.name); } catch (e) { acSay('실패: ' + e.message); }
+  });
+  $('acDelSel').addEventListener('click', ev => {
+    if (!sure(ev.currentTarget, `한 번 더 누르면 ${acSel.size}명 삭제`)) return;
+    ev.currentTarget.classList.remove('sure'); acDelete([...acSel]);
+  });
+  $('acMergeAll').addEventListener('click', async ev => {
+    const b = ev.currentTarget;
+    if (!sure(b, `한 번 더 누르면 ${dupG.length}묶음을 모두 합침`)) return;
+    b.classList.remove('sure'); b.textContent = '전부 합치기'; b.disabled = true;
+    let n = 0;
+    try { for (const g of dupG.slice()) { await acMerge(g.map(a => a.id)); n++; } acSay(n + '묶음 합침'); } catch (e) { acSay(n + '묶음 합침, 실패: ' + e.message); }
+    b.disabled = false; acPaint();
+  });
+  $('acList').addEventListener('change', ev => {
+    if (!ev.target.matches('[data-asel]')) return;
+    const id = +ev.target.closest('.act-row').dataset.id;
+    ev.target.checked ? acSel.add(id) : acSel.delete(id); acBtns();
+  });
+  $('acList').addEventListener('click', async ev => {
+    const g = ev.target.closest('[data-gmerge]'), d = ev.target.closest('[data-adel]');
+    if (g) { g.disabled = true; try { const a = await acMerge(dupG[+g.dataset.gmerge].map(x => x.id)); acPaint(); acSay('합침: ' + a.name); } catch (e) { g.disabled = false; acSay('실패: ' + e.message); } }
+    if (d && sure(d, '한 번 더 누르면 삭제')) acDelete([+d.closest('.act-row').dataset.id]);
+  });
   async function acLoad() {
+    if (dupG) return;   // the duplicates are being looked at: the list stays
     try { const j = await api(U.actors + '?q=' + encodeURIComponent($('acQ').value.trim())); acts = j.actors; acPaint(); $('acCount').textContent = j.total; $('acSt').textContent = `전체 ${j.total}명` + (j.total > acts.length ? ` · ${acts.length}명 표시` : ''); }
     catch (e) { $('acSt').textContent = '실패: ' + e.message; }
   }
   let acT = 0;
-  $('acQ').addEventListener('input', () => { clearTimeout(acT); acT = setTimeout(acLoad, 300); });
-  $('acNew').addEventListener('click', () => { acts.unshift({ id: 0, name: '', name_ja: '', name_kana: '', name_romaji: '', thumb: '' }); acPaint(); });
+  $('acQ').addEventListener('input', () => { dupG = null; clearTimeout(acT); acT = setTimeout(acLoad, 300); });
+  $('acNew').addEventListener('click', () => { dupG = null; acts.unshift({ id: 0, name: '', name_ja: '', name_kana: '', name_romaji: '', thumb: '' }); acPaint(); });
   const acPut = (a, note) => {   // the changed actor into the list and into this search's matched actors
     a._note = note;   // stays through the repaints of a run over all actors
     const k = acts.findIndex(x => x.id === a.id || x.id === 0); if (k >= 0) acts[k] = a;

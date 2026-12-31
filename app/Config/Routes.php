@@ -133,6 +133,9 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
         $routes->get('actors', 'Avcode::actors');
         $routes->post('actors/match', 'Avcode::actorMatch');
         $routes->post('actors/save', 'Avcode::actorSave');
+        $routes->get('actors/dups', 'Avcode::actorDups');
+        $routes->post('actors/merge', 'Avcode::actorMerge');
+        $routes->post('actors/delete', 'Avcode::actorDelete');
         $routes->post('actors/pick', 'Avcode::actorPick');
         $routes->post('actors/dmm', 'Avcode::actorDmm');
         $routes->post('actors/unimage', 'Avcode::actorUnimage');
