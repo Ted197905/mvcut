@@ -1228,14 +1228,9 @@ class Avcode extends BaseController
         return [$code, $part];
     }
 
-    private function dupsRun()
+    /** the 중복 검색 tab's lists {folders, exclude} as server paths, kept for next time: [folders, excluded (with the last /), folders not there] */
+    private static function dupFolders(array $in): array
     {
-        session_write_close();
-        if ($this->request->getMethod() !== 'POST') {
-            $list = self::store('dupfolders') ?: self::store('folders');
-            return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $list), 'exclude' => array_map([self::class, 'win'], self::store('dupexclude'))]);
-        }
-        $in = $this->request->getJSON(true) ?: [];
         $dirs = $bad = $skip = [];
         foreach ((array) ($in['folders'] ?? []) as $p) {
             if (trim((string) $p) === '') continue;
@@ -1248,9 +1243,28 @@ class Avcode extends BaseController
         }
         $dirs = array_keys($dirs);
         $skip = array_keys($skip);
-        if (! $dirs) return $this->response->setStatusCode(400)->setJSON(['error' => '폴더를 찾을 수 없습니다 (이 PC 드라이브의 경로만: 예 T:\\영상)' . ($bad ? ': ' . implode(', ', $bad) : '')]);
-        self::store('dupfolders', $dirs);
-        self::store('dupexclude', array_map(static fn ($d) => rtrim($d, '/') ?: '/', $skip));
+        if ($dirs) {
+            self::store('dupfolders', $dirs);
+            self::store('dupexclude', array_map(static fn ($d) => rtrim($d, '/') ?: '/', $skip));
+        }
+        return [$dirs, $skip, $bad];
+    }
+
+    private static function noFolder(array $bad): string
+    {
+        return '폴더를 찾을 수 없습니다 (이 PC 드라이브의 경로만: 예 T:\\영상)' . ($bad ? ': ' . implode(', ', $bad) : '');
+    }
+
+    private function dupsRun()
+    {
+        session_write_close();
+        if ($this->request->getMethod() !== 'POST') {
+            $list = self::store('dupfolders') ?: self::store('folders');
+            return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $list), 'exclude' => array_map([self::class, 'win'], self::store('dupexclude'))]);
+        }
+        $in = $this->request->getJSON(true) ?: [];
+        [$dirs, $skip, $bad] = self::dupFolders($in);
+        if (! $dirs) return $this->response->setStatusCode(400)->setJSON(['error' => self::noFolder($bad)]);
         set_time_limit(600);
         $by = [];
         $seen = [];
@@ -1367,7 +1381,11 @@ class Avcode extends BaseController
         $db = db_connect();
         $dirs = self::store('dupfolders') ?: self::store('folders');
         if ($this->request->getMethod() === 'POST') {
-            $skip = array_map(static fn ($d) => rtrim($d, '/') . '/', self::store('dupexclude'));
+            // the lists as the 중복 검색 tab shows them now; without them the ones kept
+            $in = ($this->request->getJSON(true) ?: []);
+            if (empty($in['folders'])) $in = ['folders' => array_map([self::class, 'win'], $dirs), 'exclude' => array_map([self::class, 'win'], self::store('dupexclude'))];
+            [$dirs, $skip, $bad] = self::dupFolders($in);
+            if (! $dirs) return $this->response->setStatusCode(400)->setJSON(['error' => self::noFolder($bad)]);
             set_time_limit(900);
             $rows = [];
             $seen = [];
@@ -1414,17 +1432,22 @@ class Avcode extends BaseController
         foreach ($codes as &$c) usort($c['files'], static fn ($a, $b) => strnatcasecmp(basename(str_replace('\\', '/', $a['show'])), basename(str_replace('\\', '/', $b['show']))));
         unset($c);
         $m = self::store('lib');
-        return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $dirs), 'exclude' => array_map([self::class, 'win'], self::store('dupexclude')),
+        return $this->response->setJSON(['folders' => array_map([self::class, 'win'], $dirs), 'exclude' => array_map([self::class, 'win'], self::store('dupexclude')), 'bad' => $bad ?? [],
             'scanned' => isset($m['scanned']) ? date('m-d H:i', $m['scanned']) : '', 'nocode' => $m['nocode'] ?? 0, 'codes' => array_values($codes),
             'left' => count($codes) - count($info),
-            'sub' => ['folders' => array_map([self::class, 'win'], self::SUB_DIRS), 'files' => array_sum(array_map('count', $subs['files'])), 'codes' => count($subs['files'])]]);
+            'sub' => ['folders' => array_map([self::class, 'win'], self::subDirs()), 'files' => array_sum(array_map('count', $subs['files'])), 'codes' => count($subs['files'])]]);
     }
 
-    private const SUB_DIRS = ['/mnt/s/자막 모음'];   // the subtitle collection matched against 품번 관리 (user, 2026-12-26)
+    /** the subtitle collection matched against 품번 관리: "자막 모음" at the top of any drive (S: on 2026-12-26, E: since the drives were changed) */
+    private static function subDirs(): array
+    {
+        return glob('/mnt/?/자막 모음', GLOB_ONLYDIR) ?: [];
+    }
+
     private const SUB_EXT  = ['smi', 'srt', 'ass', 'ssa', 'vtt', 'sub'];
 
     /**
-     * The subtitle files of SUB_DIRS by product code (the same code rule as the videos): ['built' => time,
+     * The subtitle files of subDirs() by product code (the same code rule as the videos): ['built' => time,
      * 'files' => [code => [paths]]]. Kept in a file; read again by 폴더 스캔 or when there is none yet.
      */
     private static function subIndex(bool $fresh = false): array
@@ -1432,7 +1455,7 @@ class Avcode extends BaseController
         $ix = self::store('subs');
         if (! $fresh && isset($ix['built'])) return $ix;
         $files = [];
-        foreach (self::SUB_DIRS as $dir) {
+        foreach (self::subDirs() as $dir) {
             if (! is_dir($dir)) continue;
             $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
             $it->setMaxDepth(6);

@@ -592,7 +592,8 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   const U = { files: '<?= site_url('avcode/files') ?>', match: '<?= site_url('avcode/actors/match') ?>', nfo: '<?= site_url('avcode/nfo') ?>', tags: '<?= site_url('avcode/tags') ?>', parts: '<?= site_url('avcode/parts') ?>',
               folders: '<?= site_url('avcode/folders') ?>', actors: '<?= site_url('avcode/actors') ?>', save: '<?= site_url('avcode/actors/save') ?>', image: '<?= site_url('avcode/actors/image') ?>' };
   const api = async (url, body) => {
-    const r = await fetch(url, body === undefined ? { headers: hdr() } : { method: 'POST', headers: hdr(), body: JSON.stringify(body) });
+    const r = await fetch(url, body === undefined ? { headers: hdr() } : { method: 'POST', headers: hdr(), body: JSON.stringify(body) })
+      .catch(() => { throw new Error('서버에 연결하지 못함 (서버 PC의 VPN, 네트워크 확인)'); });   // the browser says only "Failed to fetch"
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || r.status);
     return j;
@@ -854,8 +855,9 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
     lb.codes = j.codes;
     lb.codes.forEach(c => { const i = c.info; c.hay = (c.files.map(f => f.show).join(' ') + ' ' + (i ? i.title + ' ' + i.cast.join(' ') + ' ' + i.jp.join(' ') + ' ' + i.find : '')).toLowerCase(); });
     $('lbCount').textContent = j.codes.length || '';
-    $('lbDirs').textContent = '폴더: ' + j.folders.join(', ') + (j.exclude.length ? ' · 제외: ' + j.exclude.join(', ') : '');
-    $('lbSub').textContent = '자막 ' + j.codes.filter(c => c.subs.length).length;
+    const subs = j.codes.filter(c => c.subs.length).length;
+    $('lbSub').textContent = '자막 ' + subs;
+    if (!subs) lbS.sub = false;   // nothing to show under that filter: the whole list instead of an empty one
     $('lbSub').title = `${j.sub.folders.join(', ')}의 자막 ${j.sub.files}개(품번 ${j.sub.codes}종) 중 가진 영상과 품번이 같은 것만 보기. "폴더 스캔" 때 다시 읽음`;
     $('lbSt').textContent = j.scanned ? `품번 ${j.codes.length}종 · 영상 ${j.codes.reduce((n, c) => n + c.files.length, 0)}개 · 품번 없는 파일 ${j.nocode}개 · ${j.scanned} 스캔` : '아직 스캔하지 않았습니다';
     lbLeft(j.left);
@@ -884,7 +886,12 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   $('lbFill').addEventListener('click', () => { if (lb.filling) { lb.filling = false; $('lbFill').textContent = '멈추는 중...'; } else lbFill(); });
   $('lbScan').addEventListener('click', async () => {
     $('lbScan').disabled = true; $('lbSt').textContent = '스캔 중... (영상이 많으면 오래 걸립니다)';
-    try { const j = await api('<?= site_url('avcode/lib') ?>', { scan: true }); lbSet(j); if (j.left) lbFill(); }
+    try {
+      const j = await api('<?= site_url('avcode/lib') ?>', { scan: true, folders: dp.in, exclude: dp.ex });
+      dp.in = j.folders; dp.ex = j.exclude; dpPaint(); lbSet(j);
+      if (j.bad.length) $('lbSt').textContent += ' · 못 찾은 폴더: ' + j.bad.join(', ');
+      if (j.left) lbFill();
+    }
     catch (e) { $('lbSt').textContent = '실패: ' + e.message; }
     $('lbScan').disabled = false;
   });
@@ -923,9 +930,13 @@ main.avc { max-width: none; padding: 16px 20px 80px; }
   // ---- 중복 검색: scans only when "검색" is pressed
   const size = b => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(0) + ' MB';
   const dp = { in: [], ex: [], to: 'in', at: '' };
-  const dpPaint = () => ['in', 'ex'].forEach(k => {
-    $(k === 'in' ? 'dpIn' : 'dpEx').innerHTML = dp[k].map((p, i) => `<span class="dp-it">${esc(p)}<button type="button" data-k="${k}" data-i="${i}" title="빼기">&times;</button></span>`).join('') || '<em>없음</em>';
-  });
+  const dpPaint = () => {
+    // 품번 관리 scans these same lists
+    $('lbDirs').textContent = '폴더 (중복 검색 탭에서 바꿈): ' + (dp.in.join(', ') || '없음') + (dp.ex.length ? ' · 제외: ' + dp.ex.join(', ') : '');
+    ['in', 'ex'].forEach(k => {
+      $(k === 'in' ? 'dpIn' : 'dpEx').innerHTML = dp[k].map((p, i) => `<span class="dp-it">${esc(p)}<button type="button" data-k="${k}" data-i="${i}" title="빼기">&times;</button></span>`).join('') || '<em>없음</em>';
+    });
+  };
   // the file rows (.dp-f) of 품번 관리 work the same way
   ['dups', 'lib'].forEach(k => document.querySelector(`[data-body="${k}"]`).addEventListener('click', dpClick));
   function dpClick(ev) {
