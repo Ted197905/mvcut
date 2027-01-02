@@ -32,6 +32,9 @@ class Import extends BaseController
             $posts[$pk] = true;
             $items[] = ['id' => (int) $r['id'], 'title' => $r['title'], 'created_at' => substr((string) $r['created_at'], 0, 16)];
         }
+        if ($j = (new \App\Models\MediaModel())->pendingUrl((int) session()->get('user_id'), $url)) {
+            return $this->response->setJSON(['items' => $items, 'pending' => $j['id'], 'deleted' => null]);
+        }
         // not in the library now, but it was once: the link of a deleted item
         $gone = $items ? null : db_connect()->table('media_links')->select('origin, deleted_at')
             ->where('user_id', (int) session()->get('user_id'))->where('url_key', mb_substr($key, 0, 190))->get()->getRowArray();
@@ -327,6 +330,7 @@ class Import extends BaseController
         foreach ($items as $pos => $idx) {
             $params = ['url' => $url, 'platform' => $platform, 'index' => $idx, 'title' => (string) ($in['titles'][$idx] ?? ''),
                        'post_key' => $postKey, 'post_order' => $pos];
+            if (! empty($in['force'])) $params['force'] = true;   // "그래도 가져오기"
             $img = (string) ($images[$idx] ?? '');
             $vid = (string) ($media[$idx] ?? '');
             if ($img !== '') {

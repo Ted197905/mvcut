@@ -491,21 +491,23 @@
   syncClear();
   $('importUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inspect(); } });
   // Asks before importing a post that is already in the library; resolves true to go on.
+  let forceUrl = '';   // the link "그래도 가져오기" was pressed for
   async function confirmDuplicate(url) {
-    let items = [];
-    let gone = null;
-    try { const d = await post(base + 'api/import/duplicates', { url }); items = d.items || []; gone = d.deleted || null; } catch (e) { return true; }
-    if (!items.length && !gone) return true;
+    let items = [], gone = null, pending = 0;
+    forceUrl = '';
+    try { const d = await post(base + 'api/import/duplicates', { url }); items = d.items || []; gone = d.deleted || null; pending = d.pending || 0; } catch (e) { return true; }
+    if (!items.length && !gone && !pending) return true;
     return new Promise((resolve) => {
       st.hidden = false; st.className = 'import-status warn';
       st.innerHTML = (items.length ? '이미 라이브러리에 있는 링크입니다: ' +
         items.slice(0, 3).map(i => '<a href="' + base + 'library/' + i.id + '" target="_blank">' + esc(i.title) + '</a> <span class="muted">(' + esc(i.created_at) + ')</span>').join(', ') +
         (items.length > 3 ? ' 외 ' + (items.length - 3) + '개' : '')
+        : pending ? '지금 받는 중인 링크입니다 (작업 #' + pending + ').'
         : '전에 수집했다가 삭제한 링크입니다 (' + esc(gone.at) + ' 삭제, ' + (gone.origin === 'auto' ? '자동' : '수동') + ' 수집).') +
         '<div class="dup-actions"><button class="btn sm" type="button" data-go="1">그래도 가져오기</button> <button class="btn sm secondary" type="button" data-go="0">취소</button></div>';
       st.querySelectorAll('[data-go]').forEach(btn => btn.addEventListener('click', () => {
         const go = btn.dataset.go === '1';
-        if (!go) istatus('가져오기를 취소했습니다.');
+        if (!go) istatus('가져오기를 취소했습니다.'); else forceUrl = url;
         resolve(go);
       }, { once: true }));
     });
@@ -561,7 +563,7 @@
       else if (e.media_url) { media[e.index] = e.media_url; if (e.audio_url) audio[e.index] = e.audio_url; }
     });
     istatus('가져오기 요청 중...');
-    const j = await post(base + 'api/import', { url: ins.url, items, titles, images, media, audio, desc: ins.desc, post: ins.post });
+    const j = await post(base + 'api/import', { url: ins.url, items, titles, images, media, audio, desc: ins.desc, post: ins.post, force: forceUrl === ins.url });
     il.hidden = ia.hidden = true;
     istatus(j.job_ids.length + '개 항목을 서버에서 내려받는 중입니다.');
     j.job_ids.forEach(id => pollImport(id));

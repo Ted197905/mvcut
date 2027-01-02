@@ -144,7 +144,7 @@
     btn.disabled = true; btn.textContent = '...';
     const r = await send({ type: 'save-post', url: post.url, title: post.title });
     if (!r.ok) { state('bad', '실패', 4000); toast('MV Cut: ' + (r.error || '저장하지 못했습니다') + (/토큰|token/i.test(r.error || '') ? '\n확장 옵션에서 서버 주소와 토큰을 확인하세요.' : '')); return; }
-    if (r.duplicate) { state('dup', '있음'); toast('이미 라이브러리에 있습니다: ' + (r.title || '')); return; }
+    if (r.duplicate) { state('dup', '있음'); toast(r.pending ? '중복: 지금 받는 중인 링크입니다' : '중복: 이미 받은 링크입니다 - ' + (r.title || '')); return; }
     state('ok', '저장됨');
     toast('MV Cut에 저장을 요청했습니다. 내려받는 중...');
     // follow the import so the result shows up here

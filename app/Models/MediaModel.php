@@ -36,6 +36,31 @@ class MediaModel extends Model
         return $data;
     }
 
+    /**
+     * The newest library item that came from this link (MediaSupport::urlKey), null when there is none. A converted file
+     * counts: with "X 호환 자동 변환" it is all that is left of the download. Edits do not. $not: item ids to pass over.
+     */
+    public function fromUrl(int $userId, string $url, array $not = []): ?array
+    {
+        $key = \App\Libraries\MediaSupport::urlKey($url);
+        foreach ($this->db->table('media')->select('id, title, source_url')->where('user_id', $userId)->where('source !=', 'edit')->where('status', 'ready')
+                     ->where('source_url IS NOT NULL', null, false)->where('source_url !=', '')->orderBy('id', 'DESC')->get()->getResultArray() as $r) {
+            if (! in_array((int) $r['id'], $not, true) && \App\Libraries\MediaSupport::urlKey((string) $r['source_url']) === $key) return $r;
+        }
+        return null;
+    }
+
+    /** The import of this link that waits or runs, null when there is none. */
+    public function pendingUrl(int $userId, string $url): ?array
+    {
+        $key = \App\Libraries\MediaSupport::urlKey($url);
+        foreach ($this->db->table('jobs')->select('id, params')->where('user_id', $userId)->where('type', 'import')->whereIn('status', ['queued', 'running'])->get()->getResultArray() as $j) {
+            $p = json_decode((string) $j['params'], true) ?: [];
+            if (\App\Libraries\MediaSupport::urlKey((string) ($p['url'] ?? '')) === $key) return ['id' => (int) $j['id'], 'title' => (string) ($p['title'] ?? '')];
+        }
+        return null;
+    }
+
     public function forUser(int $userId): array
     {
         return $this->where('user_id', $userId)->orderBy('id', 'DESC')->findAll();

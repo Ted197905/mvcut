@@ -520,7 +520,7 @@ class JobRunner
      */
     private function xReady(array $job, int $mediaId, callable $log): int
     {
-        if (! (new \App\Models\UserModel())->xConvert((int) $job['user_id'])) return $mediaId;
+        if ($this->sameLink || ! (new \App\Models\UserModel())->xConvert((int) $job['user_id'])) return $mediaId;
         $m = $this->media->find($mediaId);
         if (! $m || $m['media_type'] !== 'video' || ! MediaSupport::xUnsupported($m)) return $mediaId;
         $log("media {$mediaId} is " . MediaSupport::xUnsupported($m) . ': converting to MP4 for X');
@@ -553,6 +553,18 @@ class JobRunner
         $platform = MediaSupport::platformOf($p['url'] ?? '');
         if (! $platform) throw new \RuntimeException('url not allowed');
         $idx = max(1, (int) ($p['index'] ?? 1));
+        // the same link came in meanwhile (SAVE pressed twice, two failed jobs retried): not downloaded again. What this
+        // post's own jobs brought does not count; "force" is the library page's "그래도 가져오기"
+        $this->sameLink = false;
+        if (empty($p['force'])) {
+            $own = empty($p['post_key']) ? [] : array_map('intval', array_column(db_connect()->table('jobs')->select('result_media_id')->where('type', 'import')
+                ->like('params', '"post_key":"' . $p['post_key'] . '"')->where('result_media_id IS NOT NULL', null, false)->get()->getResultArray(), 'result_media_id'));
+            if ($r = $this->media->fromUrl((int) $job['user_id'], (string) $p['url'], $own)) {
+                $this->sameLink = true;
+                $log('already in the library: media ' . $r['id']);
+                return (int) $r['id'];
+            }
+        }
         $mediaId = $this->media->insert([
             'user_id' => $job['user_id'], 'kind' => 'original', 'source' => $platform, 'source_url' => mb_substr($p['url'], 0, 1000),
             'post_key' => $p['post_key'] ?? null, 'post_order' => (int) ($p['post_order'] ?? 0),
@@ -968,6 +980,9 @@ class JobRunner
 
     /** Reasons a GPU stage was skipped, recorded on the result so the user sees them. */
     private array $stageErrors = [];
+
+    /** runImport found the link in the library and downloaded nothing. */
+    private bool $sameLink = false;
 
     /** The import whose X conversion is running: its bar goes on from 60% with the conversion. 0 = none. */
     private int $parentJob = 0;

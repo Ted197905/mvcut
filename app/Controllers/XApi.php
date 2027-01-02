@@ -83,14 +83,9 @@ class XApi extends BaseController
         $platform = MediaSupport::platformOf($url);
         if (! $platform) return $this->response->setStatusCode(422)->setJSON(['error' => '허용되지 않은 링크입니다.']);
         $userId = (int) $w['user_id'];
-        $key = MediaSupport::urlKey($url);
-        $rows = (new MediaModel())->select('id, title, source_url')->where('user_id', $userId)->where('kind', 'original')
-            ->where('source_url IS NOT NULL', null, false)->where('source_url !=', '')->orderBy('id', 'DESC')->findAll(2000);
-        foreach ($rows as $r) {
-            if (MediaSupport::urlKey((string) $r['source_url']) === $key) {
-                return $this->response->setJSON(['ok' => true, 'duplicate' => true, 'id' => (int) $r['id'], 'title' => $r['title']]);
-            }
-        }
+        $media = new MediaModel();
+        if ($r = $media->fromUrl($userId, $url)) return $this->response->setJSON(['ok' => true, 'duplicate' => true, 'id' => (int) $r['id'], 'title' => $r['title']]);
+        if ($media->pendingUrl($userId, $url)) return $this->response->setJSON(['ok' => true, 'duplicate' => true, 'pending' => true, 'title' => '지금 받는 중인 링크입니다']);
         $base = ['url' => mb_substr($url, 0, 1000), 'platform' => $platform,
                  'title' => mb_substr(trim((string) ($body['title'] ?? '')), 0, 255),
                  'post_key' => bin2hex(random_bytes(8))];
